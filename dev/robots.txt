@@ -1,0 +1,3 @@
+# Раздел разработки. Отдаётся по адресу /dev/robots.txt.
+User-agent: *
+Disallow: /

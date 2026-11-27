@@ -1,0 +1,27 @@
+# Каркас /dev.
+#
+# При переезде в корень сайта файл остаётся тем же: меняется только место.
+# mod_rewrite на этом хостинге работает (проверено), поэтому адреса чистые.
+# DirectoryIndex правится здесь, настройки домена в Plesk трогать не нужно.
+
+DirectoryIndex index.php
+Options -Indexes
+
+# Действует только на ответы Apache. Статику отдаёт nginx, поэтому кодировка
+# в файлах задаётся отдельно: @charset в CSS, только ASCII в JS.
+AddDefaultCharset UTF-8
+
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+    RewriteCond %{REQUEST_FILENAME} !-f
+    RewriteCond %{REQUEST_FILENAME} !-d
+    RewriteRule ^ index.php [L]
+</IfModule>
+
+# На время разработки браузер не кэширует. После переезда снять для assets/.
+<IfModule mod_headers.c>
+    Header set Cache-Control "max-age=0, no-cache, no-store, must-revalidate"
+    Header set Pragma "no-cache"
+    # Полуготовый раздел не должен попадать в поиск, пока идёт работа.
+    Header set X-Robots-Tag "noindex, nofollow, noarchive"
+</IfModule>

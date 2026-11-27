@@ -1,0 +1,139 @@
+<?php
+declare(strict_types=1);
+
+/**
+ * Единственная точка входа.
+ *
+ * Порядок важен: ошибки → настройки → сессия → шлюз → маршрутизация → ответ.
+ * Настройки читаются до всего остального: без конфига нет ни БД, ни шлюза.
+ */
+
+use App\Http\Controller\HealthController;
+use App\Http\Middleware\DevGateway;
+use App\Support\Config\Config;
+use App\Support\Router\Router;
+use App\Support\Session\Session;
+use App\Support\View\View;
+
+define('APP_ROOT', __DIR__);
+define('APP_BASE', rtrim(str_replace('\\', '/', dirname($_SERVER['SCRIPT_NAME'] ?? '/')), '/'));
+
+require APP_ROOT . '/autoload.php';
+require APP_ROOT . '/src/Support/View/helpers.php';
+
+// 1. Ошибки. Включаем до чтения настроек: предупреждения внутри Config::load тоже
+//    должны попасть в журнал, а не в браузер.
+error_reporting(E_ALL);
+ini_set('display_errors', '0');
+ini_set('log_errors', '1');
+
+// 2. Настройки. Каталог config лежит вне веб-корня: из /dev/ он на два уровня выше,
+//    после переезда — на один. Ищем оба варианта, берём первый найденный.
+$configCandidates = [
+    dirname(__DIR__, 2) . '/config',
+    dirname(__DIR__) . '/config',
+];
+
+try {
+    $config = Config::load($configCandidates);
+} catch (Throwable $e) {
+    // Причина — в журнал, наружу только факт: пути сервера не показываем.
+    error_log('[suzm] ' . $e->getMessage());
+    http_response_code(500);
+    header('Content-Type: text/plain; charset=utf-8');
+    echo "Приложение не настроено.\n\n";
+    echo "Не найден каталог config с файлами config.php и local.php за пределами веб-корня.\n";
+    echo "Подробности записаны в журнал сервера.\n";
+    exit;
+}
+
+define('APP_CONFIG_DIR', $config->directory());
+
+// 3. Часовой пояс — из настроек, а не из php.ini.
+date_default_timezone_set((string) $config->get('app.timezone', 'Europe/Moscow'));
+
+$view = new View(APP_ROOT . '/views', 'layout.php', [
+    'appName' => (string) $config->get('app.name', 'Система учёта'),
+    'sessionIdle' => (int) $config->get('app.session.idle', 1800),
+]);
+
+set_exception_handler(static function (Throwable $e) use ($view, $config): void {
+    error_log(sprintf(
+        '[suzm] %s: %s in %s:%d',
+        $e::class,
+        $e->getMessage(),
+        $e->getFile(),
+        $e->getLine()
+    ));
+
+    if (headers_sent()) {
+        return;
+    }
+
+    http_response_code(500);
+    $view->render('errors/500.php', [
+        'title' => 'Ошибка',
+        'message' => $config->isDebug() ? $e->getMessage() : '',
+    ], 500);
+});
+
+// 4. Сессия. Параметры cookie задаются в коде: настройки хостинга слабые.
+$secure = $config->get('app.session.secure');
+if ($secure === null) {
+    // Сайт стоит за nginx, признак https может прийти любым из заголовков прокси.
+    $secure = (($_SERVER['HTTPS'] ?? '') === 'on')
+        || (($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https')
+        || (($_SERVER['HTTP_X_FORWARDED_SSL'] ?? '') === 'on')
+        || ((int) ($_SERVER['SERVER_PORT'] ?? 0) === 443);
+}
+
+Session::start([
+    'name' => (string) $config->get('app.session.name', 'suzm_v3'),
+    'idle' => (int) $config->get('app.session.idle', 1800),
+    'path' => APP_BASE === '' ? '/' : APP_BASE . '/',
+    'secure' => (bool) $secure,
+]);
+
+// 5. Шлюз разработки. Стоит до маршрутизации: закрытый раздел не должен
+//    даже сообщать, какие маршруты существуют.
+$gateway = new DevGateway($config, $view);
+if (!$gateway->handle()) {
+    return;
+}
+
+// 6. Маршрутизация.
+$router = new Router(APP_BASE);
+
+$health = new HealthController($config, $view);
+$router->get('/', [$health, 'index']);
+
+$router->get('/_ping', static function (): string {
+    header('Content-Type: text/plain; charset=utf-8');
+
+    return 'ok';
+});
+
+$method = strtoupper((string) ($_SERVER['REQUEST_METHOD'] ?? 'GET'));
+$path = (string) (parse_url((string) ($_SERVER['REQUEST_URI'] ?? '/'), PHP_URL_PATH) ?: '/');
+
+// Запасной вариант, если перезапись когда-нибудь отключат: /index.php?r=путь
+if (in_array($path, [APP_BASE . '/index.php', APP_BASE . '/', APP_BASE], true) && isset($_GET['r'])) {
+    $path = APP_BASE . '/' . ltrim((string) $_GET['r'], '/');
+}
+
+$match = $router->match($method, $path);
+
+if ($match === null) {
+    $view->render('errors/404.php', [
+        'title' => 'Страница не найдена',
+        'path' => $path,
+    ], 404);
+
+    return;
+}
+
+$result = ($match->handler)($match->params);
+
+if (is_string($result)) {
+    echo $result;
+}

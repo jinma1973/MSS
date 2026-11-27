@@ -1,0 +1,67 @@
+@charset "utf-8";
+/*
+ * Оформление перенесено из v2 без изменений.
+ *
+ * Отличия от исходного файла:
+ *   1. Убран PHP-заголовок. На этом хостинге статику отдаёт nginx, и правила
+ *      вида AddHandler php5-script .css не срабатывают — PHP внутри CSS не
+ *      выполняется. Кодировка объявлена здесь, в самом файле.
+ *   2. В конце добавлены немногие правила для новых страниц.
+ */
+
+body, .white {background-color: #F0F0F0}
+* {font-size: 12pt; font-family: Verdana}
+h1 {font-size: 32pt; font-family: Arial; font-weight: bold}
+table {background-color: #E0E0E0; border-collapse: collapse}
+table td {padding: 2px 4px; border-style: solid; border-width: 2px; border-color: #F0F0F0}
+table.musicians td {}
+/*
+.musicians tbody tr:hover, .musicians_month tbody tr:hover{background-color: #F0F0D0 !important}
+*/
+.musicians_month * {font-size: 12pt}
+thead, .head {text-align: center}
+.points, .points span, .points_ill {text-align: right; font-family: monospace; font-weight: bold}
+.points span {font-weight: lighter}
+.ill, .points_ill {background-color: #D8D8FF}
+a:link, a:visited, .table_bottom span {color: blue; text-decoration: none}
+a:hover {color: blue; text-decoration: underline}
+.menu_active {font-weight: bold}
+.success {color: green}
+.error {color: red}
+.h {font-weight: bold}
+.table_bottom, .musicians tbody tr.table_bottom:hover, .musicians tbody tr.white:hover {background-color: #F0F0F0 !important}
+.musicians tbody tr.head:hover {background-color: #E0E0E0 !important}
+.table_bottom span {cursor: pointer}
+.plus_minus {font-size: 20pt}
+.table_bottom td {text-align: center}
+.selected {background-color: #FFE0B0}
+.selected_another_month {background-color: #F8E8D0}
+.calendar {background-color: #F0F0F0}
+.calendar {float: right}
+.day_off, a.day_off {color: red}
+.no_data, a.no_data {color: fuchsia}
+a.out_of_range_date {color: #A0A000}
+.another_month {color: silver}
+.another_month a {color: #C0C0FF}
+.another_month a.day_off {color: #FFC0C0}
+.another_month a.no_data {color: #FFC0FF}
+.another_month a.out_of_range_date {color: #E0E000}
+.navigation {text-align: center; font-weight: bold}
+.explain {padding: 0 1cm; text-indent: 1cm; text-align: justify}
+.explain * {font-size: 12pt; font-family: Verdana; font-style: normal}
+.i {font-style: italic}
+.note {margin: 1cm 0}
+.note, .note * {font-size: 11pt}
+.formula {font-size: 12pt}
+.ignore {background-color: #E8E8D0}
+.ignore, .ignore .points, .selectedignore, .selectedignore .points {font-style: italic; font-weight: lighter}
+.ignore .points, .selectedignore .points {text-align: center}
+.selectedignore {background-color: #F8E8B0}
+.copyright {font-size: 8pt; font-style: italic}
+.editorinfo {font-size: 8pt}
+
+/* --- добавлено в v3 --- */
+.wrap {padding: 0.4cm 0.8cm}
+h2 {font-size: 16pt; font-family: Arial; font-weight: bold}
+code {font-family: monospace}
+button, input, select, textarea {font-size: 12pt; font-family: Verdana}
