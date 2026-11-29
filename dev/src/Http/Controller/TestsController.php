@@ -1,0 +1,66 @@
+<?php
+declare(strict_types=1);
+
+namespace App\Http\Controller;
+
+use App\Infrastructure\Database\Connection;
+use App\Support\Config\Config;
+use App\Support\View\View;
+use App\Tests\Checks\PointsChecks;
+use App\Tests\Support\CheckRunner;
+use Throwable;
+
+/**
+ * Страница проверок: /_tests (architecture.md §5).
+ *
+ * PHPUnit на хостинге запустить нечем: Composer недоступен, vendor/ туда не выгрузить
+ * (architecture.md §1). Поэтому проверки выполняются здесь — теми же классами, что
+ * понадобились бы и PHPUnit (tests/Checks), и с тем же набором случаев (architecture.md §12:
+ * «PHPUnit, запуск по /dev/_tests»).
+ *
+ * Доступ закрыт шлюзом разработки. Право «Техобслуживание» появится, когда будет система прав:
+ * тогда эта страница станет первой, где оно понадобится.
+ */
+final class TestsController
+{
+    public function __construct(
+        private readonly Config $config,
+        private readonly View $view,
+    ) {
+    }
+
+    /**
+     * @param array<string, string> $params
+     */
+    public function index(array $params = []): void
+    {
+        $pdo = null;
+        $error = '';
+        $version = '';
+
+        try {
+            $pdo = Connection::create((array) $this->config->get('db', []));
+            $version = (string) $pdo->query('SELECT VERSION()')->fetchColumn();
+        } catch (Throwable $e) {
+            // Отсутствие базы — не ошибка страницы: проверки на PHP выполнимы и без неё.
+            $pdo = null;
+            $error = $e->getMessage();
+        }
+
+        $runner = new CheckRunner();
+        PointsChecks::run($runner, $pdo);
+
+        $this->view->render('tests.php', [
+            'title' => 'Проверки',
+            'groups' => $runner->grouped(),
+            'summary' => $runner->summary(),
+            'environment' => [
+                'php' => PHP_VERSION,
+                'dbName' => (string) $this->config->get('db.name', ''),
+                'dbOk' => $pdo !== null,
+                'dbError' => $error,
+                'dbVersion' => $version,
+            ],
+        ]);
+    }
+}

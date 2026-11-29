@@ -52,3 +52,5 @@ $outside = $docRoot !== false && $cfgDir !== false
 <?php endif; ?>
 
 <p class="note">Проверка маршрута: <a href="<?= e(url('/_ping')) ?>"><?= e(url('/_ping')) ?></a></p>
+
+<p class="note">Проверки формулы: <a href="<?= e(url('/_tests')) ?>"><?= e(url('/_tests')) ?></a></p>

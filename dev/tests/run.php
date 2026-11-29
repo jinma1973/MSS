@@ -1,0 +1,122 @@
+<?php
+/**
+ * Прогон проверок из консоли:  php tests/run.php
+ *
+ * Нужен там, где SSH есть, а Composer и PHPUnit запустить нечем: тот же набор случаев
+ * и тот же класс проверок (tests/Checks/PointsChecks.php), что и на странице /_tests,
+ * только отчёт — текстом в консоль.
+ *
+ * Сторонних библиотек не требует: autoload.php и каталог config выше веб-корня.
+ * Код возврата: 0 — непройденных нет, 1 — есть, 2 — не найдены настройки.
+ *
+ * Разметки здесь нет намеренно: страница /_tests и эта команда показывают одно и то же,
+ * и расхождение между ними означало бы, что проверки зависят от способа запуска.
+ */
+
+declare(strict_types=1);
+
+use App\Infrastructure\Database\Connection;
+use App\Support\Config\Config;
+use App\Tests\Checks\PointsChecks;
+use App\Tests\Support\CheckRunner;
+use Throwable;
+
+if (PHP_SAPI !== 'cli') {
+    // Файл лежит внутри веб-корня: без этой проверки его можно было бы открыть браузером.
+    http_response_code(403);
+    echo "Только для консоли: php tests/run.php\n";
+
+    return;
+}
+
+require dirname(__DIR__) . '/autoload.php';
+
+// Каталог config лежит рядом с www/, но в консоль мы попадаем через симлинк
+// (/orchestra.host.ru -> zenon.migration/orchestra.host.ru/www), поэтому поднимаемся
+// вверх по РЕАЛЬНОМУ пути, а не по тому, каким нас вызвали: иначе симлинк на каждом
+// шаге вверх сбивает отсчёт, и config остаётся в стороне. Заодно годится после
+// переезда в корень, где tests/ окажется выше.
+$configDirectories = [];
+$base = realpath(__DIR__) ?: __DIR__;
+
+for ($level = 1; $level <= 5; $level++) {
+    $directory = dirname($base, $level) . '/config';
+
+    if (is_file($directory . '/config.php')) {
+        $configDirectories[] = $directory;
+    }
+}
+
+if ($configDirectories === []) {
+    fwrite(STDERR, "Каталог config не найден выше: " . $base . "\n");
+
+    exit(2);
+}
+
+try {
+    $config = Config::load($configDirectories);
+} catch (Throwable $e) {
+    fwrite(STDERR, "Настройки не найдены: " . $e->getMessage() . "\n");
+    fwrite(STDERR, "Искал: " . implode(', ', $configDirectories) . "\n");
+
+    exit(2);
+}
+
+date_default_timezone_set((string) $config->get('app.timezone', 'Europe/Moscow'));
+
+$pdo = null;
+$dbError = '';
+$dbName = '';
+$dbVersion = '';
+
+try {
+    $pdo = Connection::create((array) $config->get('db', []));
+    $dbName = (string) $pdo->query('SELECT DATABASE()')->fetchColumn();
+    $dbVersion = (string) $pdo->query('SELECT VERSION()')->fetchColumn();
+} catch (Throwable $e) {
+    // Без базы проверки формулы на PHP всё равно выполняются: это не ошибка запуска.
+    $pdo = null;
+    $dbError = $e->getMessage();
+}
+
+$runner = new CheckRunner();
+PointsChecks::run($runner, $pdo);
+
+echo "Проверки СУЗМ\n";
+echo 'PHP:  ' . PHP_VERSION . ' (' . PHP_SAPI . ")\n";
+echo 'Настройки: ' . $configDirectories[0] . "\n";
+echo $pdo !== null
+    ? 'База: ' . $dbName . ', ' . $dbVersion . "\n"
+    : "База: нет соединения — " . $dbError . "\n";
+echo str_repeat('-', 72) . "\n";
+
+foreach ($runner->grouped() as $group) {
+    echo "\n" . $group['group'] . "\n";
+
+    foreach ($group['rows'] as $row) {
+        if ($row['skipped']) {
+            echo '[--] ' . $row['name'] . "\n";
+            echo '     ' . $row['actual'] . "\n";
+            continue;
+        }
+
+        echo ($row['ok'] ? '[ok] ' : '[!!] ') . $row['name'] . "\n";
+
+        if (!$row['ok']) {
+            if ($row['expected'] !== '') {
+                echo '     ожидалось: ' . $row['expected'] . "\n";
+            }
+            echo '     получено:  ' . $row['actual'] . "\n";
+        }
+    }
+}
+
+$summary = $runner->summary();
+
+echo "\n" . str_repeat('-', 72) . "\n";
+echo 'Пройдено: ' . $summary['passed']
+    . ', не пройдено: ' . $summary['failed']
+    . ', пропущено: ' . $summary['skipped']
+    . ', всего: ' . $summary['total'] . "\n";
+
+exit($summary['failed'] > 0 ? 1 : 0);

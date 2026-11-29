@@ -9,6 +9,7 @@ declare(strict_types=1);
  */
 
 use App\Http\Controller\HealthController;
+use App\Http\Controller\TestsController;
 use App\Http\Middleware\DevGateway;
 use App\Support\Config\Config;
 use App\Support\Router\Router;
@@ -106,6 +107,11 @@ $router = new Router(APP_BASE);
 
 $health = new HealthController($config, $view);
 $router->get('/', [$health, 'index']);
+
+// Проверки вместо PHPUnit: Composer на хосте недоступен, vendor/ выгрузить нечем
+// (architecture.md §1). Право «Техобслуживание» появится вместе с системой прав.
+$tests = new TestsController($config, $view);
+$router->get('/_tests', [$tests, 'index']);
 
 $router->get('/_ping', static function (): string {
     header('Content-Type: text/plain; charset=utf-8');
