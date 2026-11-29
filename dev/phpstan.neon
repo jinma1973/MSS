@@ -1,11 +1,22 @@
 # Проверка кода без запуска. Инструмент лежит вне веб-корня: ../tools/phpstan.phar
 #
+# Запуск:
+#   /opt/plesk/php/8.2/bin/php ../../tools/phpstan.phar analyse --no-progress --memory-limit=512M
+#
 # Уровень 6: проверяются типы значений массивов. Это принципиально — словарь строки
 # (worked, payment, norm, accounting, status) объявлен в докблоках, и расхождение
 # имён между PHP-формулой и SQL-запросом ловится именно здесь, до запуска.
 #
 # treatPhpDocTypesAsCertain отключать нельзя: тогда докблоки перестанут считаться
 # правдой, и проверка словаря потеряет смысл.
+#
+# ВНИМАНИЕ. bootstrapFiles — параметр, то есть строка ВНУТРИ parameters:, а не раздел
+# верхнего уровня. Разделы верхнего уровня у PHPStan 2.x — только parameters, includes,
+# services и rules; всё прочее он встречает как раздел расширения и отвечает
+# «Found section ..., but corresponding extension is missing».
+# Ключей autoload_directories/autoload_files в схеме 2.3.x нет — они остались в устаревшей
+# странице документации про autoloading. Если понадобится подключать автозагрузчик
+# из командной строки, это делается ключом -a (--autoload-file).
 parameters:
     level: 6
     paths:
@@ -15,6 +26,6 @@ parameters:
         - tests/run.php
     tmpDir: /tmp/phpstan-cache
 
-# Наш автозагрузчик, без Composer.
-bootstrapFiles:
-    - autoload.php
+    # Наш автозагрузчик, без Composer: PHPStan выполнит этот файл и увидит классы App\*
+    bootstrapFiles:
+        - autoload.php
