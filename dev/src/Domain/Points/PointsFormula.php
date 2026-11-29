@@ -134,7 +134,11 @@ final class PointsFormula
      *
      * NULL — в дне нет ни одной такой строки: это «нет данных», а не «среднее равно нулю».
      *
-     * @param list<array{workedMinutes: int, payment: int|float|null, normPerHour: int|float|null,
+     * Ключи строки — те же, что алиасы выборки и имена, которые принимает PointsSql:
+     * worked, payment, norm, accounting, status. Словарь общий на обе стороны намеренно:
+     * расхождение в именах полей — ровно тот дефект, который в v2 разошёлся молча.
+     *
+     * @param list<array{worked: int, payment: int|float|null, norm: int|float|null,
      *                   accounting: int, status: string}> $rows
      */
     public static function averageUnpaidMinutes(array $rows): ?float
@@ -147,9 +151,9 @@ final class PointsFormula
                 continue;
             }
             $sum += self::unpaidMinutes(
-                (int) $row['workedMinutes'],
+                (int) $row['worked'],
                 $row['payment'],
-                $row['normPerHour']
+                $row['norm']
             );
             $count++;
         }

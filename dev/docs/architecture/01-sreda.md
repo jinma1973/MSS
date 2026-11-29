@@ -11,7 +11,8 @@ PHP задаётся на уровне домена: `/var/www/vhosts/system/orc
 | PHP | **8.4.27** — свежий релиз ветки 8.4, поддержка до 31.12.2028. Переключение выполнено, старый сайт работает |
 | Совместимость кода | пишем под 8.3 и 8.4 одновременно |
 | SAPI | CGI/FastCGI, `cgi.fix_pathinfo=Off` → `PATH_INFO` не заполняется, маршрут берём из `REQUEST_URI` |
-| Composer / SSH | Composer недоступен на хосте; `composer install` локально + выгрузка `vendor/` по FTP |
+| Composer / SSH | Composer на хосте нет и не нужен (§2, решения 25–26). SSH пускает в chroot подписки: CLI PHP 8.2.5 (`/opt/plesk/php/8.2/bin/php`), веб — 8.4.27. Запрещённые функции касаются PHP-кода, а не оболочки |
+| База из консоли | Сокета в chroot нет (`/var/lib/mysql/mysql.sock`, `/var/run/mysqld/mysqld.sock`, `/tmp/mysql.sock` отсутствуют), порт 3306 открыт на `127.0.0.1` → из CLI нужен `--host=127.0.0.1`; из браузера работает сокет из `local.php` |
 | Запрещённые функции | `exec`, `ini_get_all`, `parse_ini_file`, `passthru`, `php_uname`, `popen`, `proc_open`, `shell_exec`, `show_source`, `system` |
 | `variables_order` | `GPCS`, `request_order=GP` → `$_ENV` пуст, `$_REQUEST` без cookies; конфиг только PHP-файлом |
 | `DOCUMENT_ROOT` | корень сайта — **симлинк** `.../zen-30016490-169402.host4g.ru/orchestra.host.ru` → `.../zenon.migration/orchestra.host.ru/www`; не `public/` |

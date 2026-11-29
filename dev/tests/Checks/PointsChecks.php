@@ -105,11 +105,16 @@ final class PointsChecks
         $rows = self::dayRows();
         $average = PointsFormula::averageUnpaidMinutes($rows);
 
-        $runner->assertNotNull($average, 'среднее по строкам со статусом «ОК» посчитано');
+        $runner->assertNotNull($average, 'среднее по участвующим строкам посчитано');
 
         if ($average === null) {
             return;
         }
+
+        // Среднее посчитано вручную по участвующим строкам 480, 420, 600 и 1428 минут:
+        // 2928 / 4 = 732. Без этой сверки неверное среднее проходит незаметно — сумма
+        // баллов по дню остаётся нулём и при нулевом среднем.
+        $runner->assertEqualsWithDelta(732.0, $average, 1e-6, 'среднее по участвующим строкам — 732 минуты');
 
         self::dayRowChecks($runner, $rows, $average, 'PHP');
     }
@@ -399,7 +404,7 @@ final class PointsChecks
      */
     private static function bind(PDOStatement $statement, array $params): void
     {
-        foreach (array_values($params) as $index => $value) {
+        foreach ($params as $index => $value) {
             $type = match (true) {
                 $value === null => PDO::PARAM_NULL,
                 is_int($value) => PDO::PARAM_INT,

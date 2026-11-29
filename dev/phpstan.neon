@@ -1,0 +1,20 @@
+# Проверка кода без запуска. Инструмент лежит вне веб-корня: ../tools/phpstan.phar
+#
+# Уровень 6: проверяются типы значений массивов. Это принципиально — словарь строки
+# (worked, payment, norm, accounting, status) объявлен в докблоках, и расхождение
+# имён между PHP-формулой и SQL-запросом ловится именно здесь, до запуска.
+#
+# treatPhpDocTypesAsCertain отключать нельзя: тогда докблоки перестанут считаться
+# правдой, и проверка словаря потеряет смысл.
+parameters:
+    level: 6
+    paths:
+        - src
+        - tests/Checks
+        - tests/Support
+        - tests/run.php
+    tmpDir: /tmp/phpstan-cache
+
+# Наш автозагрузчик, без Composer.
+bootstrapFiles:
+    - autoload.php

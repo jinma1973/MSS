@@ -16,8 +16,7 @@
     .htaccess                DirectoryIndex, перезапись, запрет листинга
     index.php                единственная точка входа
     autoload.php             PSR-4 без Composer
-    composer.json            только чтобы поставить PHPUnit на машине разработчика
-    phpunit.xml
+    phpstan.neon             статический анализ: уровень, пути, автозагрузка
     assets/
       main.css               перенесён из v2; статический CSS, @charset "utf-8"
       app.js                 отсчёт сессии, только ASCII
@@ -25,15 +24,19 @@
     src/
       Http/Controller/       тонкие контроллеры
       Http/Middleware/       DevGateway
-      Infrastructure/Database/  Connection — PDO через сокет
+      Infrastructure/Database/  Connection — PDO через сокет; PointsSql — та же формула в SQL
       Support/{View,Router,Config,Session,Security}
-      Application/  Domain/  (дальше)
+      Application/  (дальше)
+      Domain/Points/         PointsFormula — формула баллов, чистая функция
     views/
       layout.php  health.php
       errors/  gateway/
       (дальше) day/  summary/  calendar/  statistics/  settings/
     tests/
-      cases/                 PHPUnit
+      Checks/                таблицы случаев: формула, целый день
+      Support/               CheckRunner — прогон без зависимостей
+      run.php                консольный прогон (CLI PHP по SSH)
+      .htaccess              прямой доступ к tests/ закрыт
     docs/
       architecture.md        этот файл
   <старая система>           файлы v2 в корне рабочей копии
@@ -46,6 +49,7 @@
   config/                    ВНЕ веб-корня — сюда local.php с реквизитами
     config.php
     local.php
+  tools/                     PHPStan одним файлом — тоже ВНЕ веб-корня
   www/                       веб-корень (DOCUMENT_ROOT)
     dev/                     каркас целиком, кроме docs/
     ...                      старая система, пока идёт сверка

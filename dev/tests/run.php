@@ -19,7 +19,6 @@ use App\Infrastructure\Database\Connection;
 use App\Support\Config\Config;
 use App\Tests\Checks\PointsChecks;
 use App\Tests\Support\CheckRunner;
-use Throwable;
 
 if (PHP_SAPI !== 'cli') {
     // Файл лежит внутри веб-корня: без этой проверки его можно было бы открыть браузером.
@@ -64,19 +63,40 @@ try {
 
 date_default_timezone_set((string) $config->get('app.timezone', 'Europe/Moscow'));
 
+// В консольном chroot сокета MariaDB нет, хотя порт 3306 открыт, поэтому хост можно
+// переопределить аргументом:  php tests/run.php --host=127.0.0.1
+// Веб-страница /_tests при этом остаётся на сокете из config/local.php: параметр
+// существует ровно из-за разницы между средами запуска, а не как настройка приложения.
+$db = (array) $config->get('db', []);
+$dbHostOverride = null;
+
+foreach (array_slice($argv ?? [], 1) as $argument) {
+    if (str_starts_with($argument, '--host=')) {
+        $dbHostOverride = substr($argument, strlen('--host='));
+    }
+}
+
+if ($dbHostOverride !== null) {
+    $db['host'] = $dbHostOverride;
+}
+
 $pdo = null;
 $dbError = '';
 $dbName = '';
 $dbVersion = '';
 
 try {
-    $pdo = Connection::create((array) $config->get('db', []));
+    $pdo = Connection::create($db);
     $dbName = (string) $pdo->query('SELECT DATABASE()')->fetchColumn();
     $dbVersion = (string) $pdo->query('SELECT VERSION()')->fetchColumn();
 } catch (Throwable $e) {
     // Без базы проверки формулы на PHP всё равно выполняются: это не ошибка запуска.
     $pdo = null;
     $dbError = $e->getMessage();
+
+    if ($dbHostOverride === null) {
+        $dbError .= '; в консоли помогает --host=127.0.0.1 (соединение по TCP)';
+    }
 }
 
 $runner = new CheckRunner();
@@ -86,7 +106,7 @@ echo "Проверки СУЗМ\n";
 echo 'PHP:  ' . PHP_VERSION . ' (' . PHP_SAPI . ")\n";
 echo 'Настройки: ' . $configDirectories[0] . "\n";
 echo $pdo !== null
-    ? 'База: ' . $dbName . ', ' . $dbVersion . "\n"
+    ? 'База: ' . $dbName . ', ' . $dbVersion . ', хост ' . $db['host'] . "\n"
     : "База: нет соединения — " . $dbError . "\n";
 echo str_repeat('-', 72) . "\n";
 
