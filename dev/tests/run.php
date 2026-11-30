@@ -17,6 +17,7 @@ declare(strict_types=1);
 
 use App\Infrastructure\Database\Connection;
 use App\Support\Config\Config;
+use App\Tests\Checks\DayChecks;
 use App\Tests\Checks\PointsChecks;
 use App\Tests\Support\CheckRunner;
 
@@ -101,6 +102,7 @@ try {
 
 $runner = new CheckRunner();
 PointsChecks::run($runner, $pdo);
+DayChecks::run($runner, $pdo);
 
 echo "Проверки СУЗМ\n";
 echo 'PHP:  ' . PHP_VERSION . ' (' . PHP_SAPI . ")\n";
