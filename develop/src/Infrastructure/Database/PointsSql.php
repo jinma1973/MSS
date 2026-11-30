@@ -71,8 +71,47 @@ final class PointsSql
 
     /**
      * Среднее неоплаченное время дня. Нет ни одной участвующей строки — NULL, а не ноль.
+     *
+     * Округляется до AVERAGE_PRECISION знаков, и это не украшение: то же среднее считает PHP,
+     * порядок сложения у двух половин разный, и на половине третьего знака расхождение в младшем
+     * бите переворачивало показываемые баллы. Округление делает оба числа одним и тем же.
      */
     public static function average(
+        string $worked,
+        string $payment,
+        string $normPerHour,
+        string $accounting,
+        string $status
+    ): string {
+        return 'ROUND(' . self::averageAggregate($worked, $payment, $normPerHour, $accounting, $status)
+            . ', ' . PointsFormula::AVERAGE_PRECISION . ')';
+    }
+
+    /**
+     * То же среднее оконной функцией: одно значение на все строки дня.
+     *
+     * Отдельный метод, а не «average() плюс OVER снаружи»: OVER обязан стоять внутри ROUND —
+     * `ROUND(AVG(...) OVER (PARTITION BY Дата), 6)`, — а склейка снаружи дала бы неверный запрос.
+     *
+     * @param string $partitionBy колонка, по которой считается день (обычно Дата)
+     */
+    public static function averageOver(
+        string $worked,
+        string $payment,
+        string $normPerHour,
+        string $accounting,
+        string $status,
+        string $partitionBy
+    ): string {
+        return 'ROUND(' . self::averageAggregate($worked, $payment, $normPerHour, $accounting, $status)
+            . ' OVER (PARTITION BY ' . self::name($partitionBy) . ')'
+            . ', ' . PointsFormula::AVERAGE_PRECISION . ')';
+    }
+
+    /**
+     * Само среднее, без округления: общее для свёртки и для оконной формы.
+     */
+    private static function averageAggregate(
         string $worked,
         string $payment,
         string $normPerHour,
@@ -102,7 +141,9 @@ final class PointsSql
     }
 
     /**
-     * Колонка «Оплата» на просмотре дня: из нормы, дробная часть отбрасывается.
+     * Колонка «Оплата» на просмотре дня: из нормы, дробная часть округляется до целого.
+     * `CAST(... AS SIGNED)` округляет до ближайшего целого, а не отбрасывает — на стороне PHP
+     * то же самое делает round(), и числа обязаны совпасть.
      *
      * Нормы нет — NULL: «день не оплачивался» и «оплата ноль» — разные состояния.
      *
@@ -115,7 +156,10 @@ final class PointsSql
             . ' / ' . PointsFormula::MINUTES_PER_HOUR . ' AS SIGNED)';
     }
 
-    /** Минуты на экране: отбрасывание дробной части. */
+    /**
+     * Минуты на экране: округление до целого. `CAST(... AS SIGNED)` округляет до ближайшего
+     * целого, а не отбрасывает дробную часть — PHP повторяет это тем же round().
+     */
     public static function minutesForDisplay(string $unpaidSql): string
     {
         return 'CAST(' . self::expression($unpaidSql) . ' AS SIGNED)';

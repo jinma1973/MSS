@@ -28,7 +28,7 @@ error_reporting(E_ALL);
 ini_set('display_errors', '0');
 ini_set('log_errors', '1');
 
-// 2. Настройки. Каталог config лежит вне веб-корня: из /dev/ он на два уровня выше,
+// 2. Настройки. Каталог config лежит вне веб-корня: из /develop/ он на два уровня выше,
 //    после переезда — на один. Ищем оба варианта, берём первый найденный.
 $configCandidates = [
     dirname(__DIR__, 2) . '/config',

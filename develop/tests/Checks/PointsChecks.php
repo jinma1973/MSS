@@ -58,6 +58,13 @@ final class PointsChecks
         } catch (Throwable $e) {
             $runner->fail('Среднее и баллы в запросе', 'запрос не выполнен: ' . $e->getMessage());
         }
+
+        $runner->group('Согласие PHP и SQL: округление среднего');
+        try {
+            self::averageRounding($runner, $pdo);
+        } catch (Throwable $e) {
+            $runner->fail('Округление среднего в запросе', 'запрос не выполнен: ' . $e->getMessage());
+        }
     }
 
     // ─── Формула на PHP ──────────────────────────────────────────────────────────
@@ -115,6 +122,11 @@ final class PointsChecks
         // 2928 / 4 = 732. Без этой сверки неверное среднее проходит незаметно — сумма
         // баллов по дню остаётся нулём и при нулевом среднем.
         $runner->assertEqualsWithDelta(732.0, $average, 1e-6, 'среднее по участвующим строкам — 732 минуты');
+        $runner->assertSame(
+            round($average, 6),
+            $average,
+            'среднее уже округлено до шести знаков, а не только на выводе'
+        );
 
         self::dayRowChecks($runner, $rows, $average, 'PHP');
     }
@@ -209,9 +221,9 @@ final class PointsChecks
         // результат по индексу без явного порядка нельзя.
         $sql = 'WITH б AS (SELECT * FROM (' . $union . ') AS т), '
             . 'д AS (SELECT *, ' . PointsSql::unpaidMinutes('worked', 'payment', 'norm') . ' AS н FROM б), '
-            . 'е AS (SELECT *, '
-            . PointsSql::average('worked', 'payment', 'norm', 'accounting', 'status') . ' OVER () AS среднее'
-            . ' FROM д) '
+            . 'е AS (SELECT *, (SELECT '
+            . PointsSql::average('worked', 'payment', 'norm', 'accounting', 'status')
+            . ' FROM д) AS среднее FROM д) '
             . 'SELECT номер, н, среднее, '
             . PointsSql::points('н', 'среднее', 'accounting', 'status') . ' AS баллы '
             . 'FROM е ORDER BY номер';
@@ -268,6 +280,69 @@ final class PointsChecks
         }
 
         $runner->assertEqualsWithDelta(0.0, $sum, 1e-6, 'в запросе: сумма баллов дня равна нулю');
+    }
+
+    /**
+     * Среднее округляется до шести знаков в обеих половинах формулы.
+     *
+     * День подобран так, что точное среднее — бесконечная дробь: (100 + 101 + 101) / 3 =
+     * 100,6666… Без округления PHP и запрос расходятся в младшем бите, а на днях с «некруглой»
+     * нормой это переворачивало третий знак баллов — на копии так разошлись 11 дней из 300.
+     * Допуск здесь 10⁻⁹, а не 10⁻⁶: он и ловит пропавшее округление (расхождение 3,3·10⁻⁷).
+     */
+    private static function averageRounding(CheckRunner $runner, PDO $pdo): void
+    {
+        $rows = [
+            ['worked' => 100, 'payment' => 0, 'norm' => null, 'accounting' => 1, 'status' => 'ОК'],
+            ['worked' => 101, 'payment' => 0, 'norm' => null, 'accounting' => 1, 'status' => 'ОК'],
+            ['worked' => 101, 'payment' => 0, 'norm' => null, 'accounting' => 1, 'status' => 'ОК'],
+        ];
+
+        $average = PointsFormula::averageUnpaidMinutes($rows);
+
+        if ($average === null) {
+            $runner->fail('Округление среднего', 'на PHP среднее не посчиталось — сверить не с чем');
+
+            return;
+        }
+
+        $runner->assertEqualsWithDelta(100.666667, $average, 1e-9, 'среднее 302 / 3 округлено до шести знаков');
+        $runner->assertSame(
+            round($average, 6),
+            $average,
+            'среднее на PHP округлено в самой формуле, а не только при выводе'
+        );
+
+        $rowSql = 'SELECT ? AS worked, ? AS payment, ? AS norm, ? AS accounting, ? AS status';
+        $union = implode(' UNION ALL ', array_fill(0, count($rows), $rowSql));
+
+        $sql = 'SELECT '
+            . PointsSql::average('worked', 'payment', 'norm', 'accounting', 'status') . ' AS среднее'
+            . ' FROM (' . $union . ') AS т';
+
+        $params = [];
+        foreach ($rows as $row) {
+            $params[] = $row['worked'];
+            $params[] = $row['payment'];
+            $params[] = $row['norm'];
+            $params[] = $row['accounting'];
+            $params[] = $row['status'];
+        }
+
+        $actual = self::oneRow($pdo, $sql, $params);
+
+        if ($actual === null) {
+            $runner->fail('Округление среднего в запросе', 'запрос не вернул строку');
+
+            return;
+        }
+
+        $runner->assertEqualsWithDelta(
+            $average,
+            (float) $actual['среднее'],
+            1e-9,
+            'среднее в запросе округлено так же, как на PHP'
+        );
     }
 
     // ─── Данные ──────────────────────────────────────────────────────────────────

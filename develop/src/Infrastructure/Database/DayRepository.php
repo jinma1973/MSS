@@ -76,15 +76,22 @@ final class DayRepository
      * Строки дня одним запросом: Н и среднее считаются во внутренней выборке, а оплата и баллы —
      * во внешней, потому что псевдоним Н в том же списке столбцов уже не виден.
      *
-     * Среднее — оконное (AVG(...) OVER (PARTITION BY z.Дата)): один запрос вместо временной
-     * таблицы с отдельным проходом по дню.
+     * Среднее — оконное (ROUND(AVG(...) OVER (PARTITION BY z.Дата), 6)): один запрос вместо
+     * временной таблицы с отдельным проходом по дню. Оконную форму собирает PointsSql::averageOver.
      *
      * @return list<array<string, mixed>>
      */
     private function dayRows(string $instrument, string $date, bool $rawPayment): array
     {
         $unpaid = PointsSql::unpaidMinutes('z.Время', 'z.Оплата', 'd.НормаОплаты');
-        $average = PointsSql::average('z.Время', 'z.Оплата', 'd.НормаОплаты', 'm.Учёт', 'z.Статус');
+        $average = PointsSql::averageOver(
+            'z.Время',
+            'z.Оплата',
+            'd.НормаОплаты',
+            'm.Учёт',
+            'z.Статус',
+            'z.Дата'
+        );
         $payment = $rawPayment
             ? 'ВведённаяОплата'
             : PointsSql::paymentOnView('Время', 'Н', 'НормаОплаты');
@@ -98,7 +105,7 @@ final class DayRepository
             . ' z.Статус AS Статус, z.Время AS Время, z.Оплата AS ВведённаяОплата,'
             . ' d.НормаОплаты AS НормаОплаты,'
             . ' ' . $unpaid . ' AS Н,'
-            . ' ' . $average . ' OVER (PARTITION BY z.Дата) AS Среднее'
+            . ' ' . $average . ' AS Среднее'
             . ' FROM Занятость z'
             . ' JOIN Музыканты m'
             . ' ON m.Фамилия = z.Фамилия AND m.Имя = z.Имя AND m.Инструмент = z.Инструмент'
