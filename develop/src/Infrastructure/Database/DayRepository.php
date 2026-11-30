@@ -79,6 +79,11 @@ final class DayRepository
      * Среднее — оконное (ROUND(AVG(...) OVER (PARTITION BY z.Дата), 6)): один запрос вместо
      * временной таблицы с отдельным проходом по дню. Оконную форму собирает PointsSql::averageOver.
      *
+     * Баллы отдаются как есть, без округления: округляет показ, в PHP (PointsFormula::roundForDisplay).
+     * Округлять их в запросе нельзя — ROUND(x, 3) в MariaDB для чисел с плавающей точкой берёт
+     * правило из библиотеки C («к чётному») и на ровно половине третьего знака даёт 1,062 там,
+     * где PHP и v2 дают 1,063.
+     *
      * @return list<array<string, mixed>>
      */
     private function dayRows(string $instrument, string $date, bool $rawPayment): array
@@ -99,7 +104,7 @@ final class DayRepository
         $sql = 'SELECT Фамилия, Имя, Учёт, Статус, Время,'
             . ' ' . $payment . ' AS Оплата,'
             . ' ' . PointsSql::minutesForDisplay('Н') . ' AS НеоплаченноеВремя,'
-            . ' ' . PointsSql::roundForDisplay(PointsSql::points('Н', 'Среднее', 'Учёт', 'Статус'))
+            . ' ' . PointsSql::points('Н', 'Среднее', 'Учёт', 'Статус')
             . ' AS Баллы'
             . ' FROM (SELECT z.Фамилия AS Фамилия, z.Имя AS Имя, m.Учёт AS Учёт,'
             . ' z.Статус AS Статус, z.Время AS Время, z.Оплата AS ВведённаяОплата,'

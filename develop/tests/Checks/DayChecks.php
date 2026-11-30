@@ -303,7 +303,17 @@ final class DayChecks
                 (float) $viewRow['НеоплаченноеВремя'],
                 0.0
             );
-            self::sameNumber($problems, $who, 'баллы', $points, (float) $viewRow['Баллы'], 1e-6);
+            // Баллы показываются округлением до трёх знаков, и обе половины округляет PHP:
+            // ROUND(x, 3) в MariaDB для чисел с плавающей точкой округляет «к чётному» и на ровно
+            // половине третьего знака даёт другое число, чем PHP и v2. Сверяем то, что покажет экран.
+            self::sameNumber(
+                $problems,
+                $who,
+                'баллы',
+                $points,
+                PointsFormula::roundForDisplay((float) $viewRow['Баллы']),
+                1e-6
+            );
             self::sameOptionalNumber($problems, $who, 'оплата на просмотре', $payment, $viewRow['Оплата'], 0.0);
             self::sameOptionalNumber(
                 $problems,

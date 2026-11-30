@@ -21,7 +21,10 @@ use InvalidArgumentException;
  *   - функция UnpayedTime из базы не вызывается;
  *   - точность двойная: норма приводится к DOUBLE, поэтому деление идёт в двойной
  *     точности, а не в DECIMAL с ограниченной шкалой;
- *   - порядок действий как в v2: Время − Оплата / (Норма / 60).
+ *   - порядок действий как в v2: Время − Оплата / (Норма / 60);
+ *   - баллы в запросе не округляются: округляет показ, в PHP (PointsFormula::roundForDisplay).
+ *     ROUND(x, 3) в MariaDB для чисел с плавающей точкой берёт правило из библиотеки C
+ *     («к чётному») и на ровно половине третьего знака даёт другое число, чем PHP и v2.
  *
  * Пример употребления в репозитории:
  *
@@ -163,12 +166,6 @@ final class PointsSql
     public static function minutesForDisplay(string $unpaidSql): string
     {
         return 'CAST(' . self::expression($unpaidSql) . ' AS SIGNED)';
-    }
-
-    /** Баллы на экране: единое округление до трёх знаков — и для таблиц, и для диаграммы. */
-    public static function roundForDisplay(string $pointsSql): string
-    {
-        return 'ROUND(' . self::expression($pointsSql) . ', ' . PointsFormula::DISPLAY_PRECISION . ')';
     }
 
     /**

@@ -65,6 +65,13 @@ final class PointsChecks
         } catch (Throwable $e) {
             $runner->fail('Округление среднего в запросе', 'запрос не выполнен: ' . $e->getMessage());
         }
+
+        $runner->group('Согласие PHP и SQL: округление баллов');
+        try {
+            self::pointsRounding($runner, $pdo);
+        } catch (Throwable $e) {
+            $runner->fail('Округление баллов', 'запрос не выполнен: ' . $e->getMessage());
+        }
     }
 
     // ─── Формула на PHP ──────────────────────────────────────────────────────────
@@ -342,6 +349,89 @@ final class PointsChecks
             (float) $actual['среднее'],
             1e-9,
             'среднее в запросе округлено так же, как на PHP'
+        );
+    }
+
+    /**
+     * Баллы округляются на выводе, в PHP, а не в запросе.
+     *
+     * `ROUND(x, 3)` в MariaDB для чисел с плавающей точкой берёт правило округления из библиотеки C:
+     * на этом сервере оно «к чётному», и ровно 1,0625 даёт 1,062 — тогда как PHP (round, как в v2)
+     * даёт 1,063, то самое число, которое заказчик видел в старой системе. Поэтому запрос баллы
+     * не округляет: округление живёт в PointsFormula::roundForDisplay, и оно одно на все экраны.
+     */
+    private static function pointsRounding(CheckRunner $runner, PDO $pdo): void
+    {
+        $runner->assertEqualsWithDelta(
+            1.063,
+            PointsFormula::roundForDisplay(1.0625),
+            1e-9,
+            'ровно половина третьего знака округляется от нуля: 1,0625 → 1,063, как в v2'
+        );
+        $runner->assertEqualsWithDelta(
+            -0.313,
+            PointsFormula::roundForDisplay(-0.3125),
+            1e-9,
+            'то же для отрицательных: −0,3125 → −0,313'
+        );
+
+        // Среднее 504 / 5 = 100,8 не «круглое», поэтому баллы первой строки равны −0,01333…:
+        // округлил бы запрос — вернулось бы −0,013, и это было бы видно.
+        $rows = [
+            ['worked' => 100, 'payment' => 0, 'norm' => null, 'accounting' => 1, 'status' => 'ОК'],
+            ['worked' => 101, 'payment' => 0, 'norm' => null, 'accounting' => 1, 'status' => 'ОК'],
+            ['worked' => 101, 'payment' => 0, 'norm' => null, 'accounting' => 1, 'status' => 'ОК'],
+            ['worked' => 101, 'payment' => 0, 'norm' => null, 'accounting' => 1, 'status' => 'ОК'],
+            ['worked' => 101, 'payment' => 0, 'norm' => null, 'accounting' => 1, 'status' => 'ОК'],
+        ];
+
+        $rowSql = 'SELECT ? AS номер, ? AS worked, ? AS payment, ? AS norm, ? AS accounting, ? AS status';
+        $union = implode(' UNION ALL ', array_fill(0, count($rows), $rowSql));
+
+        $sql = 'WITH б AS (SELECT * FROM (' . $union . ') AS т), '
+            . 'д AS (SELECT *, ' . PointsSql::unpaidMinutes('worked', 'payment', 'norm') . ' AS н FROM б), '
+            . 'е AS (SELECT *, (SELECT '
+            . PointsSql::average('worked', 'payment', 'norm', 'accounting', 'status')
+            . ' FROM д) AS среднее FROM д) '
+            . 'SELECT номер, ' . PointsSql::points('н', 'среднее', 'accounting', 'status') . ' AS баллы '
+            . 'FROM е ORDER BY номер';
+
+        $params = [];
+        foreach ($rows as $number => $row) {
+            $params[] = $number + 1;
+            $params[] = $row['worked'];
+            $params[] = $row['payment'];
+            $params[] = $row['norm'];
+            $params[] = $row['accounting'];
+            $params[] = $row['status'];
+        }
+
+        $statement = $pdo->prepare($sql);
+        self::bind($statement, $params);
+        $statement->execute();
+        $result = $statement->fetchAll();
+
+        $average = PointsFormula::averageUnpaidMinutes($rows);
+        $first = $result[0] ?? null;
+
+        if ($average === null || !is_array($first)) {
+            $runner->fail('Баллы в запросе', 'запрос не вернул строки дня — сверить не с чем');
+
+            return;
+        }
+
+        $actual = (float) $first['баллы'];
+        $expected = PointsFormula::points(PointsFormula::unpaidMinutes(100, 0, null), $average, true);
+
+        $runner->assertEqualsWithDelta(
+            $expected,
+            $actual,
+            1e-9,
+            'запрос баллы не округляет: −0,01333…, а не −0,013 (округлённое разошлось бы на 3·10⁻⁴)'
+        );
+        $runner->assertTrue(
+            abs($actual - PointsFormula::roundForDisplay($actual)) > 1e-6,
+            'запрос отдаёт баллы как есть: до трёх знаков их округляет показ'
         );
     }
 
