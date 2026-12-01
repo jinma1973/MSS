@@ -20,6 +20,7 @@ use App\Support\Config\Config;
 use App\Tests\Checks\DayChecks;
 use App\Tests\Checks\PeriodChecks;
 use App\Tests\Checks\PointsChecks;
+use App\Tests\Checks\StatsChecks;
 use App\Tests\Support\CheckRunner;
 
 if (PHP_SAPI !== 'cli') {
@@ -105,6 +106,7 @@ $runner = new CheckRunner();
 PointsChecks::run($runner, $pdo);
 DayChecks::run($runner, $pdo);
 PeriodChecks::run($runner, $pdo);
+StatsChecks::run($runner, $pdo);
 
 echo "Проверки СУЗМ\n";
 echo 'PHP:  ' . PHP_VERSION . ' (' . PHP_SAPI . ")\n";
