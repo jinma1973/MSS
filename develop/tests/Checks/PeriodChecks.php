@@ -31,6 +31,13 @@ use Throwable;
  * не «ОК»), а также крайние случаи: пустой период, обратный порядок дат, один день, музыкант
  * без учёта. Редкие случаи, не попавшие в эти промежутки, покрыты дневной сверкой DayChecks.
  *
+ * Групп две: самая большая — на ней видно состав, порядок и упорядочивание по баллам, — и,
+ * если оплаты в ней нет вовсе, ещё та, где есть строки с оплатой и нормой. Оплата на копии
+ * встречается только в группе альтов (сказал заказчик), но выбирается группа по данным, а не по
+ * названию: имя группы — не свойство формулы, и вписанное в проверку оно молча перестало бы
+ * работать на других данных. Что такая строка в сверенных периодах действительно была, проверяется
+ * отдельно — иначе пропуск ветки с оплатой остался бы безмолвным.
+ *
  * Допуск на баллы (TOLERANCE). Сумма — это сумма дневных баллов, а среднее дня обе половины
  * округляют до AVERAGE_PRECISION знаков, и у запроса и у PHP это округление может разойтись на
  * младший разряд (почему — написано у константы в PointsFormula). Один такой разряд даёт в баллах
@@ -72,14 +79,14 @@ final class PeriodChecks
         }
 
         try {
-            $instrument = self::largestInstrument($pdo);
+            $instruments = self::checkInstruments($pdo);
         } catch (Throwable $e) {
             $runner->fail('Сумма за период', 'запрос не выполнен: ' . $e->getMessage());
 
             return;
         }
 
-        if ($instrument === null) {
+        if ($instruments === []) {
             $runner->skip('Сумма за период', 'в таблице Занятость нет строк — сверять нечего');
 
             return;
@@ -88,7 +95,7 @@ final class PeriodChecks
         $repository = new PeriodRepository($pdo);
 
         try {
-            self::cases($runner, $pdo, $repository, $instrument);
+            self::cases($runner, $pdo, $repository, $instruments);
         } catch (Throwable $e) {
             $runner->fail('Сумма за период', 'запрос не выполнен: ' . $e->getMessage());
         }
@@ -96,7 +103,7 @@ final class PeriodChecks
         $runner->group('Сумма за период: крайние случаи');
 
         try {
-            self::edgeCases($runner, $pdo, $repository, $instrument);
+            self::edgeCases($runner, $pdo, $repository, $instruments[0]);
         } catch (Throwable $e) {
             $runner->fail('Крайние случаи', 'запрос не выполнен: ' . $e->getMessage());
         }
@@ -107,41 +114,63 @@ final class PeriodChecks
     /**
      * Несколько настоящих промежутков. Каждый случай — по две проверки: таблица баллов и режим
      * «дни и часы работы». Промежутки задаются по данным (самый поздний месяц, месяц с нормой и
-     * так далее), поэтому подпись случая называет и границы, и число строк в ответе.
+     * так далее), поэтому подпись случая называет и группу, и границы, и число строк в ответе.
+     *
+     * Последняя проверка — не сверка чисел, а сторож: она падает, если ни в одном сверенном
+     * периоде не нашлось строки, где и оплата, и норма непусты. Именно такая строка — единственное
+     * место, где в формуле работает деление «Оплата / НормаОплаты»: при нулевой оплате `Н = Время`,
+     * и подмена оплаты на время прошла бы незамеченной. Молча пропущенная ветка — это как раз то,
+     * чего в отчёте не видно, а цена у неё высокая (решения 27–29).
+     *
+     * @param list<string> $instruments
      */
     private static function cases(
         CheckRunner $runner,
         PDO $pdo,
         PeriodRepository $repository,
-        string $instrument
+        array $instruments
     ): void {
-        foreach (self::periods($pdo, $instrument) as $label => $bounds) {
-            [$from, $to] = $bounds;
-            $raw = self::rawRows($pdo, $instrument, $from, $to);
+        $sawPayment = false;
 
-            // Баллы за период.
-            $points = $repository->pointsByMusician($instrument, $from, $to);
-            $problems = self::comparePoints($pdo, $raw, $points, $instrument);
-            $name = 'баллы за ' . $label . ' — ' . $from . '..' . $to . ': ' . count($points) . ' музыкантов';
+        foreach ($instruments as $instrument) {
+            foreach (self::periods($pdo, $instrument) as $label => $bounds) {
+                [$from, $to] = $bounds;
+                $raw = self::rawRows($pdo, $instrument, $from, $to);
 
-            if ($problems === []) {
-                $runner->assertTrue(true, $name . ' — совпало с формулой');
-            } else {
-                $runner->fail($name, implode('; ', array_slice($problems, 0, self::SHOWN_PROBLEMS)));
-            }
+                if (self::hasPaidRow($raw)) {
+                    $sawPayment = true;
+                }
 
-            // Дни и часы за период.
-            $details = $repository->daysAndHours($instrument, $from, $to);
-            $problems = self::compareDetails($raw, $details, $from, $to);
-            $name = 'дни и часы за ' . $label . ' — ' . $from . '..' . $to . ': '
-                . count($details['musicians']) . ' музыкантов';
+                // Баллы за период.
+                $points = $repository->pointsByMusician($instrument, $from, $to);
+                $problems = self::comparePoints($pdo, $raw, $points, $instrument);
+                $name = 'баллы за ' . $label . ' (' . $instrument . ') — ' . $from . '..' . $to
+                    . ': ' . count($points) . ' музыкантов';
 
-            if ($problems === []) {
-                $runner->assertTrue(true, $name . ' — совпало со счётчиками v2');
-            } else {
-                $runner->fail($name, implode('; ', array_slice($problems, 0, self::SHOWN_PROBLEMS)));
+                if ($problems === []) {
+                    $runner->assertTrue(true, $name . ' — совпало с формулой');
+                } else {
+                    $runner->fail($name, implode('; ', array_slice($problems, 0, self::SHOWN_PROBLEMS)));
+                }
+
+                // Дни и часы за период.
+                $details = $repository->daysAndHours($instrument, $from, $to);
+                $problems = self::compareDetails($raw, $details, $from, $to);
+                $name = 'дни и часы за ' . $label . ' (' . $instrument . ') — ' . $from . '..' . $to
+                    . ': ' . count($details['musicians']) . ' музыкантов';
+
+                if ($problems === []) {
+                    $runner->assertTrue(true, $name . ' — совпало со счётчиками v2');
+                } else {
+                    $runner->fail($name, implode('; ', array_slice($problems, 0, self::SHOWN_PROBLEMS)));
+                }
             }
         }
+
+        $runner->assertTrue(
+            $sawPayment,
+            'ветка оплаты проверена: в сверенных периодах есть строка с оплатой и нормой'
+        );
     }
 
     /**
@@ -596,9 +625,57 @@ final class PeriodChecks
     // ─── Данные из базы ──────────────────────────────────────────────────────────
 
     /**
-     * Группа с наибольшим числом строк занятости. Один инструмент вместо всех: сумма за период
-     * считается по группе, а не по всей базе (записка §6), и на одном большом инструменте видно
-     * всё, что нужно, — а прогон остаётся коротким.
+     * Группы для сверки суммы за период. Всегда самая большая — на ней видно и состав, и порядок,
+     * и упорядочивание по баллам. И, если оплата в ней не встречается вовсе, ещё одна группа, где
+     * есть строки с оплатой и нормой: без неё ветка «Оплата / НормаОплаты» в сумме за период не
+     * проверяется ничем — Н = Время там и так, и подмена оплаты на время прошла бы незамеченной.
+     *
+     * Обе группы ищутся по данным. Оплата на копии встречается только у альтов (сказал заказчик),
+     * и соблазн вписать это имя в проверку велик, но имя группы — не свойство формулы.
+     *
+     * @return list<string>
+     */
+    private static function checkInstruments(PDO $pdo): array
+    {
+        $largest = self::largestInstrument($pdo);
+        if ($largest === null) {
+            return [];
+        }
+
+        $instruments = [$largest];
+        $withPayment = self::instrumentWithMostPaidRows($pdo);
+        if ($withPayment !== null && $withPayment !== $largest) {
+            $instruments[] = $withPayment;
+        }
+
+        return $instruments;
+    }
+
+    /**
+     * Группа, у которой больше всего строк с оплатой и нормой. Именно «больше всего», а не «первая
+     * попавшаяся»: на одной такой строке ветка оплаты проверяется вяло, а на целом месяце — как
+     * надо.
+     *
+     * Норма без оплаты не годится: при нулевой оплате деление даёт ноль, `Н` остаётся временем,
+     * и от ветки без оплаты такой случай не отличается. Оплата без нормы — тем более: там деления
+     * нет вовсе (деление на NULL).
+     */
+    private static function instrumentWithMostPaidRows(PDO $pdo): ?string
+    {
+        $statement = $pdo->query(
+            'SELECT z.Инструмент FROM Занятость z'
+            . ' JOIN Дни d ON d.Дата = z.Дата AND d.Инструмент = z.Инструмент'
+            . ' WHERE z.Оплата > 0 AND d.НормаОплаты > 0'
+            . ' GROUP BY z.Инструмент ORDER BY COUNT(*) DESC, z.Инструмент LIMIT 1'
+        );
+        $row = $statement->fetch();
+
+        return is_array($row) ? (string) $row['Инструмент'] : null;
+    }
+
+    /**
+     * Группа с наибольшим числом строк занятости — основной инструмент сверки: сумма за период
+     * считается по группе, а не по всей базе (записка §6).
      */
     private static function largestInstrument(PDO $pdo): ?string
     {
@@ -723,6 +800,27 @@ final class PeriodChecks
         }
 
         return (int) (new DateTimeImmutable($from))->diff(new DateTimeImmutable($to))->format('%a') + 1;
+    }
+
+    /**
+     * Есть ли среди строк периода строка, где оплата и норма непусты, — то есть та, на которой
+     * ветка «Оплата / НормаОплаты» работает по-настоящему. Ноль оплаты не годится: деление даёт
+     * ноль, и `Н` остаётся временем. Оплата без нормы — тем более: деления нет вовсе.
+     *
+     * @param list<array<string, mixed>> $raw
+     */
+    private static function hasPaidRow(array $raw): bool
+    {
+        foreach ($raw as $row) {
+            $payment = self::numberOrNull($row['Оплата']);
+            $norm = self::numberOrNull($row['НормаОплаты']);
+
+            if ($payment !== null && $payment > 0.0 && $norm !== null && $norm > 0.0) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
