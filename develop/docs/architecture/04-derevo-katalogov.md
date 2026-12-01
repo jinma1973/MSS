@@ -2,7 +2,6 @@
 
 ## 4. Дерево каталогов
 
-```
 Два места, и их не надо путать: рабочая копия на устройстве и раскладка на сервере.
 
 **Рабочая копия (устройство):**
@@ -17,28 +16,40 @@
     index.php                единственная точка входа
     autoload.php             PSR-4 без Composer
     phpstan.neon             статический анализ: уровень, пути, автозагрузка
+    robots.txt               закрывает служебный раздел от индексации
     assets/
       main.css               перенесён из v2; статический CSS, @charset "utf-8"
       app.js                 отсчёт сессии, только ASCII
       day.js                 (дальше) инлайн из edit_day.php v2, только ASCII
     src/
-      Http/Controller/       тонкие контроллеры
-      Http/Middleware/       DevGateway
-      Infrastructure/Database/  Connection — PDO через сокет; PointsSql — та же формула в SQL
-      Support/{View,Router,Config,Session,Security}
-      Application/  (дальше)
+      .htaccess              прямой доступ закрыт
+      Http/Controller/       тонкие контроллеры: HealthController, TestsController
+      Http/Middleware/       DevGateway — шлюз разработки
+      Infrastructure/Database/  Connection — PDO; PointsSql — формула в SQL;
+                             DayRepository — день на просмотр и на правку
+      Support/View/          View.php, helpers.php (e(), url(), asset())
+      Support/Router/        Router.php, RouteMatch.php
+      Support/Config/        Config.php
+      Support/Session/       Session.php
+      Support/Security/      Csrf.php
+      Application/  (дальше) сценарии
       Domain/Points/         PointsFormula — формула баллов, чистая функция
     views/
-      layout.php  health.php
+      .htaccess              прямой доступ закрыт
+      layout.php  health.php  tests.php
       errors/  gateway/
       (дальше) day/  summary/  calendar/  statistics/  settings/
     tests/
-      Checks/                таблицы случаев: формула, целый день
+      .htaccess              прямой доступ к tests/ закрыт
+      Checks/                случаи: PointsChecks (формула и согласие PHP↔SQL),
+                             DayChecks (день из базы)
       Support/               CheckRunner — прогон без зависимостей
       run.php                консольный прогон (CLI PHP по SSH)
-      .htaccess              прямой доступ к tests/ закрыт
-    docs/
-      architecture.md        этот файл
+    docs/                    эта записка
+      00-nachalo-raboty.md   точка входа: что читать, правила, команды, где мы сейчас
+      architecture.md        оглавление разделов 1–16
+      sql-layer.md           оглавление разделов слоя 1–13
+      architecture/  sql-layer/
   <старая система>           файлы v2 в корне рабочей копии
 ```
 
@@ -55,8 +66,9 @@
     ...                      старая система, пока идёт сверка
 ```
 
-`develop/docs/` на сервер не выгружается никогда: существующий статический файл nginx отдаёт мимо
-Apache, и `.htaccess` его не прикроет (§10).
+`develop/docs/` в веб-корень не выгружается никогда: статический файл nginx отдаёт мимо Apache,
+и `.htaccess` его не прикроет (§10). Если записка понадобится на сервере, её место — рядом
+с `config/`, вне корня.
 
 ### Порядок выкладки каркаса
 
@@ -67,4 +79,3 @@ Apache, и `.htaccess` его не прикроет (§10).
 3. Выгрузить `develop/` в `www/develop/` (без `docs/`).
 4. Открыть `https://orchestra.host.ru/develop/`: шлюз спросит пароль, затем покажет диагностику —
    версию PHP, найденный каталог настроек, соединение с БД и число строк в ключевых таблицах.
-```

@@ -7,9 +7,10 @@
 ```
 Http/            контроллеры, роутер, middleware (шлюз, авторизация, CSRF)
   ↓
-Application/     сценарии: SaveWorkDay, Authenticate, BuildSummary, BuildStatistics
+Application/     (дальше) сценарии: SaveWorkDay, Authenticate, BuildSummary, BuildStatistics
   ↓
-Domain/          сущности и правила: Musician, WorkDay, WorkRecord, PointsFormula, Period
+Domain/          правила: PointsFormula (готово), дальше — сущности Musician, WorkDay,
+                 WorkRecord, Period
   ↑ (интерфейсы репозиториев объявлены в Domain)
 Infrastructure/  PDO-репозитории, сессии, конфиг, журнал
   ↓
