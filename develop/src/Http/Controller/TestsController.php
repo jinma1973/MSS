@@ -7,6 +7,7 @@ use App\Infrastructure\Database\Connection;
 use App\Support\Config\Config;
 use App\Support\View\View;
 use App\Tests\Checks\DayChecks;
+use App\Tests\Checks\PeriodChecks;
 use App\Tests\Checks\PointsChecks;
 use App\Tests\Support\CheckRunner;
 use Throwable;
@@ -51,6 +52,7 @@ final class TestsController
         $runner = new CheckRunner();
         PointsChecks::run($runner, $pdo);
         DayChecks::run($runner, $pdo);
+        PeriodChecks::run($runner, $pdo);
 
         $this->view->render('tests.php', [
             'title' => 'Проверки',
