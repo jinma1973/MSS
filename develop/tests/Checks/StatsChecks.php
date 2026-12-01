@@ -987,9 +987,11 @@ final class StatsChecks
         }
 
         if ($level === StatsRepository::LEVEL_MONTHS) {
+            // Запасного значения здесь нет, а в репозитории есть: там месяц — обычное число,
+            // а тут PHPStan доказал, что он всегда 1..12, и `??` оказалось бы мёртвым кодом.
             $month = (int) $day->format('n');
 
-            return self::MONTH_LABELS[$month] ?? (string) $month;
+            return self::MONTH_LABELS[$month];
         }
 
         return $day->format('Y');
