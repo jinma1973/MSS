@@ -1,0 +1,127 @@
+<?php
+/**
+ * Экран суммы за период: записка, §6.
+ *
+ * Порядок тот же, что в v2 (show_sum.php): заголовок с периодом, затем один из трёх видов —
+ * таблица баллов, «дни и часы работы» или диаграмма, — потом форма выбора периода и ссылки
+ * на остальные виды.
+ *
+ * Слово «Нет данных» стоит здесь на месте таблицы, а не вместо всего экрана, как в v2: из пустого
+ * периода должна остаться дорога — форма. Остальное — слова v2 буквально, вместе с заголовками
+ * столбцов, разбитыми переводом строки (таблица из семи столбцов должна оставаться узкой).
+ *
+ * @var array{Инструмент: string, Instrument: string, Ирм: string, НормаОплаты: float|null} $group
+ * @var string $address
+ * @var string $mode
+ * @var string $title
+ * @var string|null $problem
+ * @var bool $empty
+ * @var array{from: string, to: string} $form
+ * @var string $tableLink
+ * @var string $detailsLink
+ * @var string $diagramLink
+ * @var bool $keepDetails
+ * @var list<array{Фамилия: string, Имя: string, Баллы: string, Цвет: string, Нерабочий: bool}> $rows
+ * @var list<array{Фамилия: string, Имя: string, Время: string, РабочиеДни: string,
+ *                 НерабочиеДни: string, БольничныеДни: string, ОтпускныеДни: string}> $daysRows
+ * @var array{Фамилия: string, Имя: string, Время: string, РабочиеДни: string, НерабочиеДни: string,
+ *            БольничныеДни: string, ОтпускныеДни: string}|null $footer
+ * @var array<string, mixed> $svg
+ * @var string $diagramHtml
+ */
+?>
+<p><span class="h"><?= e($title) ?></span></p>
+<?php if ($problem !== null): ?>
+<?php // Период не понять: слова вместо таблицы — и ни одного числа, которое нельзя было бы объяснить ?>
+<p class="error"><?= e($problem) ?></p>
+<?php elseif ($empty): ?>
+<p class="no_data">Нет данных</p>
+<?php elseif ($mode === 'details'): ?>
+<?php // Предупреждение из v2 (show_sum.php) — дословно: по этой таблице очерёдность отдыха не считают ?>
+<p class="warning">Таблица ниже не может быть использована для определения очерёдности отдыха! С этой целью используйте таблицу баллов.</p>
+<table class="musicians">
+<thead>
+<tr>
+<td>Фамилия</td>
+<td>Имя</td>
+<td>Рабочие<br>часы</td>
+<td>Рабочие<br>дни</td>
+<td>Нерабочие<br>дни</td>
+<td>Дни<br>на больничном</td>
+<td>Дни<br>в отпуске</td>
+</tr>
+</thead>
+<tbody>
+<?php foreach ($daysRows as $row): ?>
+<tr>
+<td><?= e($row['Фамилия']) ?></td>
+<td><?= e($row['Имя']) ?></td>
+<td><?= e($row['Время']) ?></td>
+<td><?= e($row['РабочиеДни']) ?></td>
+<td><?= e($row['НерабочиеДни']) ?></td>
+<td><?= e($row['БольничныеДни']) ?></td>
+<td><?= e($row['ОтпускныеДни']) ?></td>
+</tr>
+<?php endforeach; ?>
+<?php if ($footer !== null): ?>
+<?php // «Вся группа»: часы, больничные и отпускные по группе не считают — на их месте длинное тире (v2) ?>
+<tr>
+<td colspan="2"><?= e($footer['Фамилия']) ?></td>
+<td class="centered">&mdash;</td>
+<td><?= e($footer['РабочиеДни']) ?></td>
+<td><?= e($footer['НерабочиеДни']) ?></td>
+<td class="centered">&mdash;</td>
+<td class="centered">&mdash;</td>
+</tr>
+<?php endif; ?>
+</tbody>
+</table>
+<?php elseif ($mode === 'svg'): ?>
+<?= $diagramHtml ?>
+<?php else: ?>
+<table class="musicians">
+<thead>
+<tr>
+<td>Фамилия</td>
+<td>Имя</td>
+<td>Баллы</td>
+</tr>
+</thead>
+<tbody>
+<?php foreach ($rows as $row): ?>
+<?php // Фон всей строки задан числом баллов — так было в v2 (classSummaryTable.php) ?>
+<tr style="background-color: #<?= e($row['Цвет']) ?>">
+<td><?= e($row['Фамилия']) ?></td>
+<td><?= e($row['Имя']) ?></td>
+<?php // «points» — баллы вправо моноширинным шрифтом (v2); «no_data» — за период не работал вовсе ?>
+<td class="points<?= $row['Нерабочий'] ? ' no_data' : '' ?>"><?= e($row['Баллы']) ?></td>
+</tr>
+<?php endforeach; ?>
+</tbody>
+</table>
+<?php endif; ?>
+<div>
+<p>Изменить период:</p>
+<form method="get" action="<?= e($address) ?>">
+<?php if ($keepDetails): ?>
+<?php // Вид «дни и часы работы» переживает смену периода: в v2 форма передавала его скрытым полем ?>
+<input name="details" type="hidden" value="">
+<?php endif; ?>
+<?php // В поле — дата в записи браузера (ГГГГ-ММ-ДД); сам показанный период написан выше, в заголовке ?>
+<input name="from" type="date" value="<?= e($form['from']) ?>">
+<input name="to" type="date" value="<?= e($form['to']) ?>">
+<button type="submit">изменить</button>
+</form>
+</div>
+<?php if ($mode === 'problem'): ?>
+<?php // Период не понять: ссылок на другие виды нет — их некуда вести, пока период не назван ?>
+<?php elseif ($mode === 'svg'): ?>
+<p><a href="<?= e($tableLink) ?>">Показать баллы</a></p>
+<p><a href="<?= e($detailsLink) ?>">Показать дни и часы работы</a></p>
+<?php elseif ($mode === 'details'): ?>
+<p><a href="<?= e($tableLink) ?>">Показать баллы</a></p>
+<p><a href="<?= e($diagramLink) ?>">Показать диаграмму</a></p>
+<?php else: ?>
+<p><a href="<?= e($detailsLink) ?>">Показать дни и часы работы</a></p>
+<p><a href="<?= e($diagramLink) ?>">Показать диаграмму</a></p>
+<?php endif; ?>

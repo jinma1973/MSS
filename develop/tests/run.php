@@ -26,6 +26,7 @@ use App\Tests\Checks\PeriodChecks;
 use App\Tests\Checks\PointsChecks;
 use App\Tests\Checks\SettingsChecks;
 use App\Tests\Checks\StatsChecks;
+use App\Tests\Checks\SumScreenChecks;
 use App\Tests\Support\CheckRunner;
 
 if (PHP_SAPI !== 'cli') {
@@ -118,8 +119,9 @@ $runner = new CheckRunner();
 // Порядок — от простого к сложному: группы и границы учёта (без них не выбрать данные для
 // остальных проверок), формула, календарь и состояния дня, день, сумма за период, статистика,
 // настройки. Календарь идёт после границ учёта: он сверяет свои состояния с экраном дня,
-// а для этого нужны группы, у которых эти границы посчитаны. Экран дня — последним:
-// он читает настройки, чтобы взять порог «нет данных» и первый день недели.
+// а для этого нужны группы, у которых эти границы посчитаны. Экраны идут последними:
+// экран дня читает настройки (порог «нет данных», первый день недели), а экран суммы —
+// после него, потому что оба показывают один и тот же период одними и теми же данными.
 GroupChecks::run($runner, $pdo);
 MetaChecks::run($runner, $pdo);
 CalendarChecks::run($runner, $pdo);
@@ -129,6 +131,7 @@ PeriodChecks::run($runner, $pdo);
 StatsChecks::run($runner, $pdo);
 SettingsChecks::run($runner, $pdo, $config);
 DayScreenChecks::run($runner, $pdo, $config);
+SumScreenChecks::run($runner, $pdo);
 
 echo "Проверки СУЗМ\n";
 echo 'PHP:  ' . PHP_VERSION . ' (' . PHP_SAPI . ")\n";

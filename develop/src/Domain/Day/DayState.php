@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace App\Domain\Day;
 
+use App\Support\Date\DateText;
 use DateTimeImmutable;
 use InvalidArgumentException;
 
@@ -167,18 +168,17 @@ final class DayState
     /**
      * Существующая дата в формате ГГГГ-ММ-ДД?
      *
-     * Разбор с проверкой обратным переводом: 30 февраля PHP молча переносит на 2 марта, поэтому
-     * «2026-02-30» ловится сравнением с тем же форматом, а не только разбором.
-     *
      * Нужна тем, кому нужен не исключение, а ответ: дата и месяц из адреса страницы приходят
      * от человека, и чужое значение — это 404 со списком групп, а не ошибка кода. Пятьсотую
      * за опечатку в адресе экран дня не показывает.
+     *
+     * Само правило живёт в DateText: с экраном суммы таких дат стало две — день и период, —
+     * а проверка «30 февраля — не дата» (разбор с обратным переводом) должна остаться одна.
+     * Здесь остаётся привычное имя: его зовут и календарь, и заголовок дня.
      */
     public static function isDate(string $value): bool
     {
-        $date = DateTimeImmutable::createFromFormat('!Y-m-d', $value);
-
-        return $date !== false && $date->format('Y-m-d') === $value;
+        return DateText::isDate($value);
     }
 
     private static function assertDate(string $value, string $what): void

@@ -15,6 +15,7 @@ use App\Tests\Checks\PeriodChecks;
 use App\Tests\Checks\PointsChecks;
 use App\Tests\Checks\SettingsChecks;
 use App\Tests\Checks\StatsChecks;
+use App\Tests\Checks\SumScreenChecks;
 use App\Tests\Support\CheckRunner;
 use Throwable;
 
@@ -68,6 +69,7 @@ final class TestsController
         StatsChecks::run($runner, $pdo);
         SettingsChecks::run($runner, $pdo, $this->config);
         DayScreenChecks::run($runner, $pdo, $this->config);
+        SumScreenChecks::run($runner, $pdo);
 
         $this->view->render('tests.php', [
             'title' => 'Проверки',

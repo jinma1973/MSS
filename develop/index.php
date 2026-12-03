@@ -10,6 +10,7 @@ declare(strict_types=1);
 
 use App\Http\Controller\DayController;
 use App\Http\Controller\HealthController;
+use App\Http\Controller\SumController;
 use App\Http\Controller\TestsController;
 use App\Http\Middleware\DevGateway;
 use App\Support\Config\Config;
@@ -119,6 +120,11 @@ $router->get('/_tests', [$tests, 'index']);
 // давала 404 со списком групп, а не ответ маршрутизатора без него.
 $day = new DayController($config, $view);
 $router->get('/day/{group}/{date}', [$day, 'show']);
+
+// Экран суммы за период (architecture.md §6). Шаблон маршрута тоже без проверок: период
+// разбирает SumController — тогда непонятая дата даёт слова на экране, а не ответ без экрана.
+$sum = new SumController($config, $view);
+$router->get('/sum/{group}', [$sum, 'show']);
 
 $router->get('/_ping', static function (): string {
     header('Content-Type: text/plain; charset=utf-8');

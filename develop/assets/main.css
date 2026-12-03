@@ -68,6 +68,17 @@ a.out_of_range_date {color: #A0A000}
  * (записка, §5).
  */
 .day_paid {background-color: #D0F0D0}
+/*
+ * Красная подпись над таблицей «дни и часы работы» на экране суммы. В v2 это был inline-стиль
+ * (style='font-size: 6pt; color:red' в show_sum.php); размер и цвет перенесены как есть —
+ * это подпись под заголовком, а не текст для чтения.
+ */
+.warning {font-size: 6pt; color: red}
+/*
+ * Клетка с длинным тире в строке «Вся группа». В v2 это был inline-стиль
+ * (style='text-align: center' в lib/classSummaryTable2.php); в v3 — правило.
+ */
+.centered {text-align: center}
 .wrap {padding: 0.4cm 0.8cm}
 h2 {font-size: 16pt; font-family: Arial; font-weight: bold}
 code {font-family: monospace}
