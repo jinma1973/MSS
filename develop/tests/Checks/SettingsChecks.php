@@ -188,11 +188,21 @@ final class SettingsChecks
         );
     }
 
+    /**
+     * Есть ли таблица в текущей базе.
+     *
+     * Спрашивается через information_schema, а не через `SHOW TABLES LIKE ?`: в SHOW-запросах
+     * MariaDB подстановку не принимает и отвечает «syntax error near '?'» — на этом прогон
+     * 03.12.2026 и остановился. Обычный SELECT с параметром работает везде и ничего не пишет.
+     */
     private static function hasTable(PDO $pdo, string $table): bool
     {
-        $statement = $pdo->prepare('SHOW TABLES LIKE ?');
+        $statement = $pdo->prepare(
+            'SELECT COUNT(*) FROM information_schema.TABLES'
+            . ' WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?'
+        );
         $statement->execute([$table]);
 
-        return $statement->fetchColumn() !== false;
+        return (int) $statement->fetchColumn() > 0;
     }
 }
