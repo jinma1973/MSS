@@ -7,8 +7,11 @@ use App\Infrastructure\Database\Connection;
 use App\Support\Config\Config;
 use App\Support\View\View;
 use App\Tests\Checks\DayChecks;
+use App\Tests\Checks\GroupChecks;
+use App\Tests\Checks\MetaChecks;
 use App\Tests\Checks\PeriodChecks;
 use App\Tests\Checks\PointsChecks;
+use App\Tests\Checks\SettingsChecks;
 use App\Tests\Checks\StatsChecks;
 use App\Tests\Support\CheckRunner;
 use Throwable;
@@ -51,10 +54,16 @@ final class TestsController
         }
 
         $runner = new CheckRunner();
+
+        // Тот же порядок и те же случаи, что в консоли (tests/run.php): расхождение между
+        // страницей и командой означало бы, что проверки зависят от способа запуска.
+        GroupChecks::run($runner, $pdo);
+        MetaChecks::run($runner, $pdo);
         PointsChecks::run($runner, $pdo);
         DayChecks::run($runner, $pdo);
         PeriodChecks::run($runner, $pdo);
         StatsChecks::run($runner, $pdo);
+        SettingsChecks::run($runner, $pdo, $this->config);
 
         $this->view->render('tests.php', [
             'title' => 'Проверки',

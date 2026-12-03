@@ -18,8 +18,11 @@ declare(strict_types=1);
 use App\Infrastructure\Database\Connection;
 use App\Support\Config\Config;
 use App\Tests\Checks\DayChecks;
+use App\Tests\Checks\GroupChecks;
+use App\Tests\Checks\MetaChecks;
 use App\Tests\Checks\PeriodChecks;
 use App\Tests\Checks\PointsChecks;
+use App\Tests\Checks\SettingsChecks;
 use App\Tests\Checks\StatsChecks;
 use App\Tests\Support\CheckRunner;
 
@@ -103,10 +106,16 @@ try {
 }
 
 $runner = new CheckRunner();
+
+// Порядок — от простого к сложному: группы и границы учёта (без них не выбрать данные для
+// остальных проверок), формула, день, сумма за период, статистика, настройки.
+GroupChecks::run($runner, $pdo);
+MetaChecks::run($runner, $pdo);
 PointsChecks::run($runner, $pdo);
 DayChecks::run($runner, $pdo);
 PeriodChecks::run($runner, $pdo);
 StatsChecks::run($runner, $pdo);
+SettingsChecks::run($runner, $pdo, $config);
 
 echo "Проверки СУЗМ\n";
 echo 'PHP:  ' . PHP_VERSION . ' (' . PHP_SAPI . ")\n";
