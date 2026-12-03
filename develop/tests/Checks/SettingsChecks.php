@@ -140,7 +140,16 @@ final class SettingsChecks
      */
     private static function stored(CheckRunner $runner, ?PDO $pdo, Config $config): void
     {
-        $settings = new Settings($config, $pdo === null ? null : new SettingsRepository($pdo));
+        // Таблица «Настройки» — новая (architecture.md §9) и на копии может появиться позже кода:
+        // до этого настройки читаются из config.php, а не из базы. Спрашивать таблицу надо ДО чтения:
+        // иначе отсутствие таблицы вылетит исключением, и вместо понятной пометки в отчёте будет сбой.
+        // Проверено прогоном 02.12.2026 — первый прогон падал именно здесь.
+        $repository = null;
+        if ($pdo !== null && self::hasTable($pdo, 'Настройки')) {
+            $repository = new SettingsRepository($pdo);
+        }
+
+        $settings = new Settings($config, $repository);
 
         foreach (Settings::keys() as $key) {
             $value = $settings->int($key);
@@ -154,10 +163,10 @@ final class SettingsChecks
             return;
         }
 
-        // Таблица «Настройки» — новая (architecture.md §9), и до создания её на копии читать
-        // нечего. Это не ошибка кода: значения берутся из config.php, и это проверено выше.
-        // Поэтому случай помечается пропущенным с причиной, а не падает и не молчит.
-        if (!self::hasTable($pdo, 'Настройки')) {
+        // Читать из базы нечего, пока таблицы нет. Это не ошибка кода и не ошибка данных:
+        // значения берутся из config.php, и это проверено выше. Поэтому случай помечается
+        // пропущенным с причиной, по которой сразу ясно, что сделать.
+        if ($repository === null) {
             $runner->skip(
                 'Настройки в базе',
                 'таблицы «Настройки» в базе ещё нет: создаётся правкой из architecture.md §9, '
@@ -170,7 +179,7 @@ final class SettingsChecks
         // Строка с ключом, которого нет в описании, — это настройка, которая молча ничего не делает.
         // Такая строка либо опечатка в ключе, либо настройка, забытая в описании: и то и другое
         // видно здесь одной строкой отчёта.
-        $stored = (new SettingsRepository($pdo))->all();
+        $stored = $repository->all();
         $unknown = array_diff(array_keys($stored), Settings::keys());
         $runner->assertSame(
             '',
