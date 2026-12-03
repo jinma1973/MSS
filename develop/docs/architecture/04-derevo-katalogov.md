@@ -23,14 +23,14 @@
       day.js                 (дальше) инлайн из edit_day.php v2, только ASCII
     src/
       .htaccess              прямой доступ закрыт
-      Http/Controller/       тонкие контроллеры: HealthController, TestsController
+      Http/Controller/       тонкие контроллеры: HealthController, TestsController, DayController (экран дня)
       Http/Middleware/       DevGateway — шлюз разработки
       Infrastructure/Database/  Connection — PDO; PointsSql — формула в SQL;
                              DayRepository — день на просмотр и на правку, календарь месяца;
                              PeriodRepository — сумма за период; StatsRepository — матрица
                              статистики; GroupRepository, MetaRepository, SettingsRepository —
                              группы, границы учёта и настройки
-      Support/View/          View.php, helpers.php (e(), url(), asset())
+      Support/View/          View.php, helpers.php (e(), url(), asset()), Format.php (числа на экране)
       Support/Router/        Router.php, RouteMatch.php
       Support/Config/        Config.php
       Support/Session/       Session.php
@@ -38,18 +38,21 @@
       Application/  (дальше) сценарии
       Domain/Points/         PointsFormula — формула баллов, чистая функция
       Domain/Day/            MonthGrid — клетки месяца; DayState — состояние дня: одно правило
-                             сразу для экрана дня и для клетки календаря
+                             сразу для экрана дня и для клетки календаря; CalendarNames — названия
+                             месяцев и дней недели
     views/
       .htaccess              прямой доступ закрыт
       layout.php  health.php  tests.php
+      day/                   экран дня: show.php (день), calendar.php (месяц)
       errors/  gateway/
-      (дальше) day/  summary/  calendar/  statistics/  settings/
+      (дальше) summary/  statistics/  settings/
     tests/
       .htaccess              прямой доступ к tests/ закрыт
       Checks/                случаи: PointsChecks (формула и согласие PHP↔SQL),
                              DayChecks (день из базы), PeriodChecks, StatsChecks,
                              GroupChecks, MetaChecks, SettingsChecks, CalendarChecks
-                             (сетка месяца, состояние дня, календарь в базе)
+                             (сетка месяца, состояние дня, календарь в базе),
+                             DayScreenChecks (экран дня: строки таблицы, календарь, разметка)
       Support/               CheckRunner — прогон без зависимостей
       run.php                консольный прогон (CLI PHP по SSH)
       progon.sh              тот же прогон целиком (PHPStan и случаи) короткой командой
