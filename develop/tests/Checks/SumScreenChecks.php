@@ -491,11 +491,11 @@ final class SumScreenChecks
         $runner->assertTrue(str_contains($table, '<button type="submit">изменить</button>'), 'баллы: кнопка — слова v2');
         $runner->assertTrue(!str_contains($table, 'name="details"'), 'баллы: режим в форму не передаётся, пока он не открыт');
         $runner->assertTrue(
-            str_contains($table, '<a href="/sum/test_group?from=2026-09-01&to=2026-09-30&details">Показать дни и часы работы</a>'),
+            str_contains($table, '<a href="/sum/test_group?from=2026-09-01&amp;to=2026-09-30&amp;details">Показать дни и часы работы</a>'),
             'баллы: ссылка на «дни и часы» — тот же период'
         );
         $runner->assertTrue(
-            str_contains($table, '<a href="/sum/test_group?from=2026-09-01&to=2026-09-30&view=svg">Показать диаграмму</a>'),
+            str_contains($table, '<a href="/sum/test_group?from=2026-09-01&amp;to=2026-09-30&amp;view=svg">Показать диаграмму</a>'),
             'баллы: ссылка на диаграмму — тот же период'
         );
         $runner->assertTrue(!str_contains($table, 'title='), 'баллы: всплывающих подсказок в разметке нет — слова стоят на экране');
@@ -519,7 +519,7 @@ final class SumScreenChecks
         $runner->assertSame(4, substr_count($details, '<tr'), 'дни и часы: шапка, два музыканта и итог');
         $runner->assertTrue(str_contains($details, '<input name="details" type="hidden" value="">'), 'дни и часы: режим переживает смену периода — скрытое поле');
         $runner->assertTrue(
-            str_contains($details, '<a href="/sum/test_group?from=2026-09-01&to=2026-09-30">Показать баллы</a>'),
+            str_contains($details, '<a href="/sum/test_group?from=2026-09-01&amp;to=2026-09-30">Показать баллы</a>'),
             'дни и часы: ссылка на баллы — без режима'
         );
         $runner->assertTrue(!str_contains($details, '<svg'), 'дни и часы: картинки здесь нет');
@@ -553,7 +553,7 @@ final class SumScreenChecks
         );
         $runner->assertTrue(!str_contains($svg, '<table'), 'диаграмма: таблицы под картинкой нет');
         $runner->assertTrue(
-            str_contains($svg, '<a href="/sum/test_group?from=2026-09-01&to=2026-09-30">Показать баллы</a>'),
+            str_contains($svg, '<a href="/sum/test_group?from=2026-09-01&amp;to=2026-09-30">Показать баллы</a>'),
             'диаграмма: с картинки видна дорога к числам'
         );
         $runner->assertTrue(!str_contains($svg, 'Показать диаграмму'), 'диаграмма: ссылки на саму себя нет');
@@ -980,7 +980,11 @@ final class SumScreenChecks
         return trim((string) preg_replace('/\s+/', ' ', $html));
     }
 
-    /** @return list<array{Фамилия: string, Имя: string, Баллы: string, Цвет: string, Нерабочий: bool}> */
+    /**
+     * @param array<string, mixed> $data
+     *
+     * @return list<array{Фамилия: string, Имя: string, Баллы: string, Цвет: string, Нерабочий: bool}>
+     */
     private static function tableRows(array $data): array
     {
         /** @var list<array{Фамилия: string, Имя: string, Баллы: string, Цвет: string, Нерабочий: bool}> $rows */
@@ -990,6 +994,8 @@ final class SumScreenChecks
     }
 
     /**
+     * @param array<string, mixed> $data
+     *
      * @return list<array{Фамилия: string, Имя: string, Время: string, РабочиеДни: string,
      *                    НерабочиеДни: string, БольничныеДни: string, ОтпускныеДни: string}>
      */
@@ -1003,6 +1009,8 @@ final class SumScreenChecks
     }
 
     /**
+     * @param array<string, mixed> $data
+     *
      * @return array{Фамилия: string, Имя: string, Время: string, РабочиеДни: string,
      *               НерабочиеДни: string, БольничныеДни: string, ОтпускныеДни: string}|null
      */
@@ -1015,7 +1023,11 @@ final class SumScreenChecks
         return $footer;
     }
 
-    /** @return array{from: string, to: string} */
+    /**
+     * @param array<string, mixed> $data
+     *
+     * @return array{from: string, to: string}
+     */
     private static function form(array $data): array
     {
         /** @var array{from: string, to: string} $form */
@@ -1026,6 +1038,8 @@ final class SumScreenChecks
 
     /**
      * Картинка из данных экрана — то, что получает шаблон sum/diagram.php.
+     *
+     * @param array<string, mixed> $data
      *
      * @return array{width: string, height: string, stripHeight: string, font: string,
      *               opacity: string, radiusX: string, radiusY: string, pointerWidth: string,

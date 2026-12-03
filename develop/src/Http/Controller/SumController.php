@@ -251,6 +251,8 @@ final class SumController
      * заголовков, а диаграмма из ничего. Режим «дни и часы работы» таблицу печатает всегда: даже
      * в пустом периоде в ней виден итог «Вся группа», а это и есть длина периода с числом рабочих
      * дней (в v2 эта строка тоже печаталась всегда).
+     *
+     * @param list<array{Фамилия: string, Имя: string, Баллы: float, РабочихСтрок: int}> $points
      */
     private static function empty(string $mode, array $points): bool
     {
