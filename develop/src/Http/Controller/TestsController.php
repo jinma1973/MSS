@@ -6,6 +6,7 @@ namespace App\Http\Controller;
 use App\Infrastructure\Database\Connection;
 use App\Support\Config\Config;
 use App\Support\View\View;
+use App\Tests\Checks\CalendarChecks;
 use App\Tests\Checks\DayChecks;
 use App\Tests\Checks\GroupChecks;
 use App\Tests\Checks\MetaChecks;
@@ -59,6 +60,7 @@ final class TestsController
         // страницей и командой означало бы, что проверки зависят от способа запуска.
         GroupChecks::run($runner, $pdo);
         MetaChecks::run($runner, $pdo);
+        CalendarChecks::run($runner, $pdo);
         PointsChecks::run($runner, $pdo);
         DayChecks::run($runner, $pdo);
         PeriodChecks::run($runner, $pdo);

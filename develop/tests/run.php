@@ -17,6 +17,7 @@ declare(strict_types=1);
 
 use App\Infrastructure\Database\Connection;
 use App\Support\Config\Config;
+use App\Tests\Checks\CalendarChecks;
 use App\Tests\Checks\DayChecks;
 use App\Tests\Checks\GroupChecks;
 use App\Tests\Checks\MetaChecks;
@@ -108,9 +109,12 @@ try {
 $runner = new CheckRunner();
 
 // Порядок — от простого к сложному: группы и границы учёта (без них не выбрать данные для
-// остальных проверок), формула, день, сумма за период, статистика, настройки.
+// остальных проверок), формула, календарь и состояния дня, день, сумма за период, статистика,
+// настройки. Календарь идёт после границ учёта: он сверяет свои состояния с экраном дня,
+// а для этого нужны группы, у которых эти границы посчитаны.
 GroupChecks::run($runner, $pdo);
 MetaChecks::run($runner, $pdo);
+CalendarChecks::run($runner, $pdo);
 PointsChecks::run($runner, $pdo);
 DayChecks::run($runner, $pdo);
 PeriodChecks::run($runner, $pdo);
