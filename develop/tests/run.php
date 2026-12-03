@@ -38,6 +38,12 @@ if (PHP_SAPI !== 'cli') {
 
 require dirname(__DIR__) . '/autoload.php';
 
+// Помощники шаблонов (e, url, asset) подключает точка входа — в вебе это index.php.
+// Проверка экрана дня собирает разметку настоящими шаблонами, поэтому без них прогон
+// падал бы на «undefined function url()». Файл защищён проверками function_exists,
+// так что повторное подключение ему не вредит.
+require dirname(__DIR__) . '/src/Support/View/helpers.php';
+
 // Каталог config лежит рядом с www/, но в консоль мы попадаем через симлинк
 // (/orchestra.host.ru -> zenon.migration/orchestra.host.ru/www), поэтому поднимаемся
 // вверх по РЕАЛЬНОМУ пути, а не по тому, каким нас вызвали: иначе симлинк на каждом
