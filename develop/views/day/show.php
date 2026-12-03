@@ -1,0 +1,72 @@
+<?php
+/**
+ * Экран дня: записка, §4.
+ *
+ * Порядок тот же, что в v2 (show_day.php): календарь, заголовок с днём недели и датой, таблица
+ * дня (у пустого дня вместо неё — слово о состоянии), затем норма оплаты, комментарий и строка
+ * о том, кто вносил данные.
+ *
+ * @var string $title
+ * @var string $date
+ * @var string|null $stateWord
+ * @var string|null $wordClass
+ * @var float|null $norm
+ * @var bool $paid
+ * @var string $comment
+ * @var string $editor
+ * @var list<array<string, string>> $rows
+ * @var string $calendarHtml
+ */
+
+use App\Support\View\Format;
+?>
+<?php // Календарь идёт первым: он выровнен вправо (float, как в v2) и потому должен начаться выше заголовка ?>
+<?= $calendarHtml ?>
+<p><span class="h"><?= e($title) ?></span></p>
+<?php if ($rows === []): ?>
+<?php // Слово о состоянии печатается вместо таблицы — как в v2: либо таблица, либо слово ?>
+<p class="<?= e((string) $wordClass) ?>"><?= e((string) $stateWord) ?></p>
+<?php else: ?>
+<table class="musicians">
+<thead>
+<tr>
+<td>№</td>
+<td>Фамилия</td>
+<td>Имя</td>
+<td>Статус</td>
+<td>Время работы</td>
+<?php if ($paid): ?>
+<td>Оплата</td>
+<td>Неоплаченное время</td>
+<?php endif; ?>
+<td>Баллы за день</td>
+</tr>
+</thead>
+<tbody>
+<?php foreach ($rows as $row): ?>
+<tr<?= $row['Класс'] === '' ? '' : ' class="' . e($row['Класс']) . '"' ?>>
+<td><?= e($row['Номер']) ?></td>
+<td><?= e($row['Фамилия']) ?></td>
+<td><?= e($row['Имя']) ?></td>
+<td><?= e($row['Статус']) ?></td>
+<td><?= e($row['Время']) ?></td>
+<?php if ($paid): ?>
+<td><?= e($row['Оплата']) ?></td>
+<td><?= e($row['Неоплаченное']) ?></td>
+<?php endif; ?>
+<?php // «points» — выравнивание баллов вправо моноширинным шрифтом, как в v2 ?>
+<td class="points"><?= e($row['Баллы']) ?></td>
+</tr>
+<?php endforeach; ?>
+</tbody>
+</table>
+<?php endif; ?>
+<?php if ($paid && $norm !== null): ?>
+<p>Норма оплаты: <?= e(Format::rate($norm)) ?> ₽/час</p>
+<?php endif; ?>
+<?php if ($comment !== ''): ?>
+<p><span class="h">Комментарий:</span><br><?= nl2br(e($comment)) ?></p>
+<?php endif; ?>
+<?php if ($editor !== ''): ?>
+<p class="editorinfo"><?= e($editor) ?></p>
+<?php endif; ?>

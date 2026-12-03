@@ -8,6 +8,7 @@ declare(strict_types=1);
  * Настройки читаются до всего остального: без конфига нет ни БД, ни шлюза.
  */
 
+use App\Http\Controller\DayController;
 use App\Http\Controller\HealthController;
 use App\Http\Controller\TestsController;
 use App\Http\Middleware\DevGateway;
@@ -112,6 +113,12 @@ $router->get('/', [$health, 'index']);
 // (architecture.md §1). Право «Техобслуживание» появится вместе с системой прав.
 $tests = new TestsController($config, $view);
 $router->get('/_tests', [$tests, 'index']);
+
+// Экран дня (architecture.md §5 и §7). Шаблон маршрута нарочно без проверок вида
+// {date:[0-9]{4}-[0-9]{2}-[0-9]{2}}: адрес разбирает DayController, чтобы опечатка в дате
+// давала 404 со списком групп, а не ответ маршрутизатора без него.
+$day = new DayController($config, $view);
+$router->get('/day/{group}/{date}', [$day, 'show']);
 
 $router->get('/_ping', static function (): string {
     header('Content-Type: text/plain; charset=utf-8');

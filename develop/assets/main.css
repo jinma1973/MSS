@@ -61,6 +61,13 @@ a.out_of_range_date {color: #A0A000}
 .editorinfo {font-size: 8pt}
 
 /* --- добавлено в v3 --- */
+/*
+ * Оплаченный день в календаре. В v2 фон задавался inline-стилем на клетке
+ * (`style='background-color: #D0F0D0'` в lib/classCalendarTable.php); в v3 это правило.
+ * Стоит после .selected нарочно: у выбранного оплаченного дня видна оплата, а не выделение
+ * (записка, §5).
+ */
+.day_paid {background-color: #D0F0D0}
 .wrap {padding: 0.4cm 0.8cm}
 h2 {font-size: 16pt; font-family: Arial; font-weight: bold}
 code {font-family: monospace}

@@ -131,6 +131,24 @@ final class DayState
     }
 
     /**
+     * Класс слова о состоянии на экране дня (записка, §4): им красится абзац вместо таблицы.
+     *
+     * Класс отдельный от cssClass, и это не дублирование: в v2 абзац красился классами
+     * `day_off` и `no_data` (show_day.php, classShowDayTable.php), а приглушённый
+     * `out_of_range_date` был правилом только для ссылок календаря, и на абзаце он не значил
+     * бы ничего. У рабочего дня слова нет, поэтому и класса нет.
+     */
+    public static function wordClass(string $state): ?string
+    {
+        return match ($state) {
+            self::PAID, self::WORKING => null,
+            self::DAY_OFF => 'day_off',
+            self::NO_DATA, self::OUT_OF_RANGE => 'no_data',
+            default => throw new InvalidArgumentException('Неизвестное состояние дня: «' . $state . '»'),
+        };
+    }
+
+    /**
      * Класс клетки календаря: цвета и подписи взяты из v2 (записка, §5). У рабочего дня класса нет —
      * в v2 он тоже ничем не выделялся.
      */
@@ -146,13 +164,26 @@ final class DayState
         };
     }
 
-    private static function assertDate(string $value, string $what): void
+    /**
+     * Существующая дата в формате ГГГГ-ММ-ДД?
+     *
+     * Разбор с проверкой обратным переводом: 30 февраля PHP молча переносит на 2 марта, поэтому
+     * «2026-02-30» ловится сравнением с тем же форматом, а не только разбором.
+     *
+     * Нужна тем, кому нужен не исключение, а ответ: дата и месяц из адреса страницы приходят
+     * от человека, и чужое значение — это 404 со списком групп, а не ошибка кода. Пятьсотую
+     * за опечатку в адресе экран дня не показывает.
+     */
+    public static function isDate(string $value): bool
     {
-        // Разбор с проверкой обратным переводом: 30 февраля PHP молча переносит на 2 марта,
-        // поэтому «2026-02-30» ловится сравнением с тем же форматом, а не только разбором.
         $date = DateTimeImmutable::createFromFormat('!Y-m-d', $value);
 
-        if ($date === false || $date->format('Y-m-d') !== $value) {
+        return $date !== false && $date->format('Y-m-d') === $value;
+    }
+
+    private static function assertDate(string $value, string $what): void
+    {
+        if (!self::isDate($value)) {
             throw new InvalidArgumentException($what . ' задаётся строкой ГГГГ-ММ-ДД: получено «' . $value . '»');
         }
     }

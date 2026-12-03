@@ -1,0 +1,1193 @@
+<?php
+declare(strict_types=1);
+
+namespace App\Tests\Checks;
+
+use App\Domain\Points\PointsFormula;
+use App\Http\Controller\DayController;
+use App\Infrastructure\Database\DayRepository;
+use App\Infrastructure\Database\MetaRepository;
+use App\Infrastructure\Database\SettingsRepository;
+use App\Support\Config\Config;
+use App\Support\Config\Settings;
+use App\Support\View\View;
+use App\Tests\Support\CheckRunner;
+use PDO;
+use Throwable;
+
+/**
+ * Проверки экрана дня: шаг 4 плана (sql-layer/11), записка §4 и §5.
+ *
+ * Проверяется не запрос, а показ: каким клетка дня выходит на экран из тех же данных, что отдал
+ * репозиторий. Это место, где ошибку видно заказчику, и где её не поймал бы ни один запрос —
+ * «Баллы» в чужой колонке, время у человека со статусом не «ОК», столбец оплаты у дня без нормы,
+ * выделение, потерявшее фон оплаченного дня. Поэтому случаи собраны по ветвям показа, а не по
+ * таблицам.
+ *
+ * Правила показа записаны здесь ЗАНОВО — своим счётом и своими словами: сколько знаков у баллов,
+ * где знак рубля, что печатается вместо времени у больного, с какого дня пустой день становится
+ * выходным, какой класс получает клетка календаря. Проверка, которая зовёт Format и DayState,
+ * повторила бы их ответ и осталась бы зелёной при любой ошибке в них; проверка, которая повторяет
+ * правило, ломается вместе с ним. По той же причине состояния и классы клеток считаются здесь
+ * через strtotime, а не через DayState::of.
+ *
+ * Часть случаев — на выдуманных строках: строки со статусом не «ОК» может не оказаться в копии,
+ * а граница «пятый день назад» и вовсе не зависит от базы. Вторая часть — на настоящих днях копии,
+ * выбранных по данным (решение 32): день с нормой оплаты, день без неё и пустой день того же
+ * месяца. Там сверяется уже вся таблица целиком, клетка за клеткой.
+ *
+ * Разметка проверяется настоящим View: шаблоны рендерятся в строку и в ней ищутся клетки. Это
+ * ловит то, чего не видно в данных, — потерянный столбец, невыключенное экранирование, ссылку
+ * календаря с чужим классом.
+ *
+ * Без базы выдуманные случаи и разметка выполняются, а случаи на копии честно помечаются
+ * пропущенными: страница /_tests должна открываться и там, где копии нет.
+ */
+final class DayScreenChecks
+{
+    /**
+     * «Сегодня» для выдуманных случаев. Дата выбрана так, чтобы порог «нет данных» отделял
+     * свежие дни от старых: при пороге 5 выходным становится 5 декабря и старше, «данных нет» —
+     * 6 декабря и младше.
+     */
+    private const TODAY = '2026-12-10';
+
+    /** Порог «нет данных» и первый день недели: значения по умолчанию (§16). */
+    private const NO_DATA_DAYS = 5;
+    private const WEEK_FIRST_DAY = 1;
+
+    /** Сколько расхождений показывать в списочных случаях: остальное только портит отчёт. */
+    private const SHOWN_PROBLEMS = 5;
+
+    /** Слова состояний на экране дня — записаны здесь заново, а не взяты из DayState. */
+    private const WORDS = [
+        'day_off' => 'Выходной день',
+        'no_data' => 'Данных нет',
+        'out_of_range' => 'Данных нет',
+    ];
+
+    /** Классы слова о состоянии: у даты вне учёта он свой, и на абзаце это «данных нет». */
+    private const WORD_CLASSES = [
+        'day_off' => 'day_off',
+        'no_data' => 'no_data',
+        'out_of_range' => 'no_data',
+    ];
+
+    /** Классы клетки календаря — по состояниям (записка, §5). */
+    private const CELL_CLASSES = [
+        'paid' => 'day_paid',
+        'working' => '',
+        'day_off' => 'day_off',
+        'no_data' => 'no_data',
+        'out_of_range' => 'out_of_range_date',
+    ];
+
+    /** Подписи клетки: у даты вне учёта подписи нет. */
+    private const LABELS = [
+        'paid' => 'Рабочий день',
+        'working' => 'Рабочий день',
+        'day_off' => 'Выходной день',
+        'no_data' => 'Данных нет',
+        'out_of_range' => null,
+    ];
+
+    public static function run(CheckRunner $runner, ?PDO $pdo, Config $config): void
+    {
+        self::rowsOfDay($runner);
+
+        // Клетки ищутся по датам: если сетка месяца построена неверно, нужной клетки просто нет.
+        // Это одна ошибка, а не обвал всего прогона, поэтому случай ловится и печатается.
+        try {
+            self::calendarScreen($runner);
+        } catch (Throwable $e) {
+            $runner->fail('Экран дня: календарь', 'клетки месяца не разобраны: ' . $e->getMessage());
+        }
+
+        self::markup($runner);
+
+        $runner->group('Экран дня в базе');
+
+        if ($pdo === null) {
+            $runner->skip(
+                'Экран дня из базы',
+                'нет соединения с базой: проверяется там, где доступна копия vh42745_1'
+            );
+
+            return;
+        }
+
+        try {
+            self::database($runner, $pdo, $config);
+        } catch (Throwable $e) {
+            $runner->fail('Экран дня из базы', 'запрос не выполнен: ' . $e->getMessage());
+        }
+    }
+
+    // ─── Таблица дня на выдуманных строках ───────────────────────────────────────
+
+    /**
+     * Ветви показа строки: считанная строка, строка вне учёта, статус не «ОК» и строка, у которой
+     * оба признака сразу.
+     */
+    private static function rowsOfDay(CheckRunner $runner): void
+    {
+        $runner->group('Экран дня: строки таблицы');
+
+        $data = self::screen(self::sampleRows(), '2026-12-08', self::sampleDayRow());
+        $table = self::table($data);
+
+        $runner->assertSame(
+            'Работа группы Икс во вторник, 8 декабря 2026 г.',
+            $data['title'],
+            'заголовок дня: группа, день недели и дата'
+        );
+
+        $runner->assertSame('1', $table[0]['Номер'], 'номер строки — у считанной строки');
+        $runner->assertSame(
+            ['1', '', '', ''],
+            array_column($table, 'Номер'),
+            'номера строк: счётчик только по строкам, участвующим в среднем'
+        );
+
+        $runner->assertSame('5 часов', $table[0]['Время'], 'время строки — часами и минутами');
+        $runner->assertSame('1 час', $table[1]['Время'], 'час в единственном числе — «1 час»');
+        $runner->assertSame(
+            '2 часа 7 минут',
+            $table[0]['Неоплаченное'],
+            'неоплаченное время строки — часами и минутами'
+        );
+        $runner->assertSame(
+            '0 часов',
+            $table[1]['Неоплаченное'],
+            'нулевое время печатается, а не пропускается: «0 часов»'
+        );
+
+        $runner->assertSame('5000₽', $table[0]['Оплата'], 'оплата строки — целые рубли со знаком');
+        $runner->assertSame('1,063', $table[0]['Баллы'], 'баллы строки — с запятой и тремя знаками');
+        $runner->assertSame(
+            'НЕ УЧИТЫВАЕТСЯ',
+            $table[1]['Баллы'],
+            'строка вне учёта: баллы не считаются, и это написано словами'
+        );
+        $runner->assertSame(
+            '1 час',
+            $table[1]['Время'],
+            'строка вне учёта время показывает: «не учитывается в среднем» — не «не работал»'
+        );
+
+        $runner->assertSame('', $table[2]['Время'], 'статус не «ОК»: времени нет');
+        $runner->assertSame('', $table[2]['Оплата'], 'статус не «ОК»: оплаты нет');
+        $runner->assertSame('', $table[2]['Баллы'], 'статус не «ОК»: баллов нет');
+
+        $runner->assertSame(
+            ['', 'ignore', 'ill', 'ignore ill'],
+            array_column($table, 'Класс'),
+            'классы строк: вне учёта, статус не «ОК» и оба признака сразу'
+        );
+
+        $runner->assertSame(
+            'Данные о количестве работы в этот день в базу данных внёс пользователь Олег Правкин 2026-12-08 21:15:00',
+            $data['editor'],
+            'строка о том, кто вносил данные, — словами v2'
+        );
+        $runner->assertSame('платили всем', $data['comment'], 'комментарий дня берётся из строки дня');
+
+        // День без нормы: столбцов оплаты нет вовсе, и это видно по признаку, а не по разметке.
+        $withoutNorm = self::screen(self::sampleRows(), '2026-12-08');
+        $runner->assertSame(false, $withoutNorm['paid'], 'нормы нет — день не оплачен');
+        $runner->assertSame(null, $withoutNorm['norm'], 'нормы нет — норма NULL');
+        $runner->assertSame(
+            '',
+            self::table($withoutNorm)[0]['Оплата'],
+            'у неоплаченного дня оплата строки пуста'
+        );
+
+        $zeroNorm = self::screen(
+            self::sampleRows(),
+            '2026-12-08',
+            ['НормаОплаты' => 0, 'Комментарий' => '', 'ФамилияРедактора' => '', 'ИмяРедактора' => '', 'МоментИзменения' => '']
+        );
+        $runner->assertSame(false, $zeroNorm['paid'], 'нулевая норма — тоже «день не оплачен»');
+
+        // Пустой день: слова о состоянии и их классы.
+        $fresh = self::screen([], '2026-12-06');
+        $runner->assertSame('Данных нет', $fresh['stateWord'], 'пустой свежий день: «Данных нет»');
+        $runner->assertSame('no_data', $fresh['wordClass'], 'пустой свежий день: слово классом no_data');
+        $runner->assertSame(null, $fresh['paid'], 'пустой день: нормы нет, день не оплачен');
+
+        $boundary = self::screen([], '2026-12-05');
+        $runner->assertSame(
+            'Выходной день',
+            $boundary['stateWord'],
+            'пустой день ровно на границе порога — уже выходной'
+        );
+        $runner->assertSame('day_off', $boundary['wordClass'], 'выходной день: слово классом day_off');
+
+        $beforeFirst = self::screen([], '2026-11-30', null, [], null, '2026-12-01');
+        $runner->assertSame(
+            'Данных нет',
+            $beforeFirst['stateWord'],
+            'дата раньше первой даты группы: на экране дня — «Данных нет»'
+        );
+        $runner->assertSame('no_data', $beforeFirst['wordClass'], 'дата вне учёта: слово классом no_data');
+
+        $working = self::screen(self::sampleRows(), '2026-12-08');
+        $runner->assertSame(null, $working['stateWord'], 'рабочий день слова о состоянии не получает');
+        $runner->assertSame(null, $working['wordClass'], 'рабочий день класса слова не получает');
+
+        $paid = self::screen(self::sampleRows(), '2026-12-08', self::sampleDayRow());
+        $runner->assertSame('paid', $paid['state'], 'день с работой и нормой — оплаченный рабочий день');
+        $runner->assertSame(1000.0, $paid['norm'], 'норма дня берётся из строки дня');
+    }
+
+    // ─── Календарь на выдуманных фактах ──────────────────────────────────────────
+
+    /**
+     * Клетки календаря: классы, подписи, выделение, ссылки и навигация.
+     *
+     * Факты месяца задаются здесь вручную, чтобы в одном месяце сошлись все состояния сразу:
+     * оплаченный день, рабочий день без нормы, день с нормой, но без работы, выходной и «данных
+     * нет». Последний — отдельная тонкость: норма без работы оплаченным днём не делает, и это
+     * правило одно на клетку и на экран дня.
+     */
+    private static function calendarScreen(CheckRunner $runner): void
+    {
+        $runner->group('Экран дня: календарь');
+
+        $facts = self::sampleFacts();
+        $range = null;
+        $data = self::screen(
+            self::sampleRows(),
+            '2026-12-08',
+            self::sampleDayRow(),
+            $facts,
+            null,
+            '2026-12-01',
+            self::TODAY,
+            self::WEEK_FIRST_DAY,
+            $range
+        );
+
+        $runner->assertSame(
+            ['2026-11-30', '2027-01-03'],
+            $range,
+            'календарь читается одним диапазоном — от первой клетки сетки до последней'
+        );
+        $runner->assertSame('2026-12', $data['shownMonth'], 'без подсказки в адресе календарь открыт на месяце дня');
+
+        $paidCell = self::cell($data, '2026-12-07');
+        $runner->assertSame('day_paid', $paidCell['Класс'], 'оплаченный день: клетка красится фоном оплаты');
+        $runner->assertSame('', $paidCell['КлассСсылки'], 'оплаченный день: класс состояния на ссылку не идёт');
+        $runner->assertSame('Рабочий день', $paidCell['Подпись'], 'оплаченный день: подпись «Рабочий день»');
+
+        $workingCell = self::cell($data, '2026-12-09');
+        $runner->assertSame('', $workingCell['Класс'], 'рабочий день без нормы клетка ничем не выделяет');
+        $runner->assertSame('Рабочий день', $workingCell['Подпись'], 'рабочий день без нормы: подпись та же');
+
+        $runner->assertSame(
+            'day_off',
+            self::cell($data, '2026-12-06')['Класс'],
+            'пустой день младше порога — «данных нет», и это видно по классу клетки'
+        );
+        $runner->assertSame(
+            'Выходной день',
+            self::cell($data, '2026-12-02')['Подпись'],
+            'пустой день старше порога — выходной, и это видно по подписи клетки'
+        );
+        $runner->assertSame(
+            'day_off',
+            self::cell($data, '2026-12-03')['Класс'],
+            'норма без работы оплаченным днём не делает: клетка — выходной'
+        );
+        $runner->assertSame(
+            'no_data',
+            self::cell($data, '2026-12-06')['Класс'],
+            '«данных нет» — свой класс клетки'
+        );
+
+        $outside = self::cell($data, '2026-11-30');
+        $runner->assertSame('out_of_range_date', $outside['Класс'], 'дата вне учёта: клетка приглушена');
+        $runner->assertSame('out_of_range_date', $outside['КлассСсылки'], 'дата вне учёта: класс стоит на ссылке');
+        $runner->assertSame('another_month', $outside['КлассКлетки'], 'клетка хвоста соседнего месяца — «another_month»');
+        $runner->assertSame(null, $outside['Подпись'], 'дата вне учёта подписи не получает');
+
+        $runner->assertSame(
+            'selected day_paid',
+            self::cell($data, '2026-12-08')['КлассКлетки'],
+            'у показанного оплаченного дня на клетке оба класса: выделение и оплата'
+        );
+        $runner->assertSame(
+            'selected',
+            self::cell(
+                self::screen(self::sampleRows(), '2026-12-09', null, $facts, null, '2026-12-01'),
+                '2026-12-09'
+            )['КлассКлетки'],
+            'показанный неоплаченный день выделен и больше ничем не помечен'
+        );
+        $runner->assertSame(
+            'selected_another_month',
+            self::cell(
+                self::screen([], '2026-11-30', null, $facts, '2026-12', '2026-12-01'),
+                '2026-11-30'
+            )['КлассКлетки'],
+            'выбранный день хвоста соседнего месяца выделен своим классом'
+        );
+
+        $runner->assertSame(
+            '/day/test_group/2026-12-09',
+            self::cell($data, '2026-12-09')['Ссылка'],
+            'ссылка клетки месяца дня — без подсказки о месяце'
+        );
+        $runner->assertSame(
+            '/day/test_group/2026-11-30',
+            $outside['Ссылка'],
+            'ссылка клетки ведёт на сам день: месяц показа берётся из дня, как в v2'
+        );
+        $runner->assertSame(
+            '/day/test_group/2026-12-08?month=2026-11',
+            $data['nav']['ПредМесяц'],
+            'навигация: предыдущий месяц'
+        );
+        $runner->assertSame(
+            '/day/test_group/2026-12-08?month=2027-12',
+            $data['nav']['СледГод'],
+            'навигация: следующий год'
+        );
+        $runner->assertSame('декабрь', $data['nav']['Месяц'], 'навигация: месяц назван именительным падежом');
+        $runner->assertSame('2026', $data['nav']['Год'], 'навигация: год показанного месяца');
+
+        $dayNav = $data['nav']['День'];
+        $runner->assertSame(
+            ['Число' => '08', 'Пред' => '/day/test_group/2026-12-07', 'След' => '/day/test_group/2026-12-09'],
+            $dayNav,
+            'строка дней ведёт на соседние дни, когда день попал в сетку'
+        );
+        $runner->assertSame(
+            null,
+            self::screen(self::sampleRows(), '2026-12-08', self::sampleDayRow(), $facts, '2027-01')['nav']['День'],
+            'календарь на другом месяце: ходить по дням некуда, строки нет'
+        );
+
+        $runner->assertSame(
+            ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'],
+            $data['nav']['ДниНедели'],
+            'дни недели начинаются с первого дня недели из настроек'
+        );
+        $runner->assertSame(
+            ['Вс', 'Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб'],
+            self::screen(
+                self::sampleRows(),
+                '2026-12-08',
+                self::sampleDayRow(),
+                $facts,
+                null,
+                '2026-12-01',
+                self::TODAY,
+                7
+            )['nav']['ДниНедели'],
+            'первый день недели — настройка, а не зашитое «Пн»'
+        );
+
+        $runner->assertSame(
+            [],
+            self::cellProblems($data, $facts, self::TODAY, self::NO_DATA_DAYS, '2026-12-01'),
+            'клетки месяца: класс, подпись, выделение и ссылка — по фактам дня'
+        );
+    }
+
+    // ─── Разметка ────────────────────────────────────────────────────────────────
+
+    /**
+     * Разметка проверяется настоящим View: шаблоны рендерятся в строку, а в строке ищутся клетки.
+     * Пустое место в разметке — такая же ошибка, как неверное число, и увидеть её можно только так.
+     */
+    private static function markup(CheckRunner $runner): void
+    {
+        $runner->group('Экран дня: разметка');
+
+        $view = self::view();
+
+        $paid = self::screen(self::sampleRows(), '2026-12-08', self::sampleDayRow(), self::sampleFacts(), null, '2026-12-01');
+        $paidHtml = self::flatten(self::render($view, $paid));
+
+        $runner->assertTrue(
+            str_contains($paidHtml, '<td>Оплата</td>'),
+            'оплаченный день: в разметке есть столбец «Оплата»'
+        );
+        $runner->assertTrue(
+            str_contains($paidHtml, '<td>Неоплаченное время</td>'),
+            'оплаченный день: в разметке есть столбец «Неоплаченное время»'
+        );
+        $runner->assertTrue(
+            str_contains($paidHtml, '<p>Норма оплаты: 1000 ₽/час</p>'),
+            'оплаченный день: строка нормы оплаты — словами v2'
+        );
+        $runner->assertTrue(
+            str_contains($paidHtml, '<p class="editorinfo">Данные о количестве работы в этот день'),
+            'разметка: строка о том, кто вносил данные'
+        );
+        $runner->assertTrue(
+            str_contains($paidHtml, '<td class="points">1,063</td>'),
+            'разметка: баллы выровнены вправо моноширинным шрифтом'
+        );
+        $runner->assertTrue(
+            str_contains($paidHtml, '<span class="h">Работа группы Икс во вторник'),
+            'разметка: заголовок дня — абзац с классом «h», как в v2'
+        );
+        $runner->assertTrue(
+            str_contains($paidHtml, '<tr class="ignore"> <td></td> <td>Петров</td>'),
+            'разметка: строка вне учёта помечена классом ignore'
+        );
+        $runner->assertTrue(
+            str_contains($paidHtml, '<tr class="ill"> <td></td> <td>Сидоров</td> <td>Анна</td> <td>Б</td> <td></td>'),
+            'разметка: у строки со статусом не «ОК» времени и оплаты нет'
+        );
+        $runner->assertTrue(
+            str_contains($paidHtml, '<tr class="ignore ill">'),
+            'разметка: строка с двумя признаками помечена двумя классами'
+        );
+
+        $free = self::flatten(self::render($view, self::screen(self::sampleRows(), '2026-12-08')));
+        $runner->assertTrue(
+            !str_contains($free, '<td>Оплата</td>'),
+            'неоплаченный день: столбца «Оплата» в разметке нет'
+        );
+        $runner->assertTrue(
+            !str_contains($free, 'Норма оплаты'),
+            'неоплаченный день: строки о норме оплаты нет'
+        );
+
+        $empty = self::flatten(self::render($view, self::screen([], '2026-12-05', null, self::sampleFacts(), null, '2026-12-01')));
+        $runner->assertTrue(
+            str_contains($empty, '<p class="day_off">Выходной день</p>'),
+            'пустой день: вместо таблицы — слово о состоянии'
+        );
+        $runner->assertTrue(
+            !str_contains($empty, '<table class="musicians">'),
+            'пустой день: таблицы музыкантов нет вовсе'
+        );
+
+        $escaped = self::screen(
+            [array_merge(self::sampleRows()[0], ['Фамилия' => 'Иванов<b>', 'Имя' => '<Пётр>'])],
+            '2026-12-08',
+            ['НормаОплаты' => null, 'Комментарий' => 'комментарий <script>', 'ФамилияРедактора' => 'Правкин', 'ИмяРедактора' => 'Олег', 'МоментИзменения' => '2026-12-08 21:15:00']
+        );
+        $escapedHtml = self::flatten(self::render($view, $escaped));
+        $runner->assertTrue(
+            str_contains($escapedHtml, '&lt;b&gt;') && !str_contains($escapedHtml, '<b>'),
+            'разметка: фамилия с угловыми скобками экранирована'
+        );
+        $runner->assertTrue(
+            str_contains($escapedHtml, '&lt;script&gt;'),
+            'разметка: комментарий экранирован'
+        );
+
+        $calendarHtml = $view->renderPartial('day/calendar.php', $paid);
+        $runner->assertTrue(
+            str_contains(self::flatten($calendarHtml), 'декабрь 2026'),
+            'календарь: в шапке месяц и год'
+        );
+        $runner->assertTrue(
+            str_contains(
+                self::flatten($calendarHtml),
+                '<td><a class="day_off" title="Выходной день" href="/day/test_group/2026-12-02">02</a></td>'
+            ),
+            'календарь: клетка выходного — ссылка с классом и подписью'
+        );
+        $runner->assertSame(
+            8,
+            substr_count($calendarHtml, '<tr'),
+            'календарь: строк столько, сколько нужно, — шапка, дни недели, пять недель и переход по дням'
+        );
+    }
+
+    // ─── Экран дня в базе ────────────────────────────────────────────────────────
+
+    private static function database(CheckRunner $runner, PDO $pdo, Config $config): void
+    {
+        $settings = new Settings($config, new SettingsRepository($pdo));
+        $noDataDays = $settings->int('calendar.no_data_days');
+        $weekFirstDay = $settings->int('calendar.week_first_day');
+        $today = date('Y-m-d');
+        $days = new DayRepository($pdo);
+
+        $paid = self::pickDay($pdo, 'd.НормаОплаты > 0');
+
+        if ($paid === null) {
+            $runner->skip('день с нормой оплаты', 'в копии нет дня с нормой оплаты — случай не проверен');
+        } else {
+            self::checkDay($runner, $pdo, $days, 'день с нормой оплаты', $paid, $today, $noDataDays, $weekFirstDay);
+        }
+
+        $plain = self::pickDay($pdo, 'd.НормаОплаты IS NULL OR d.НормаОплаты <= 0');
+
+        if ($plain === null) {
+            $runner->skip('день без нормы оплаты', 'в копии нет дня без нормы оплаты — случай не проверен');
+        } else {
+            self::checkDay($runner, $pdo, $days, 'день без нормы оплаты', $plain, $today, $noDataDays, $weekFirstDay);
+        }
+    }
+
+    /**
+     * Один настоящий день копии, сверенный целиком: таблица, состояние, клетки календаря
+     * и разметка. Все ожидания считаются здесь по сырым данным — тем, что отдал репозиторий,
+     * и тем, что вернул собственный запрос проверки.
+     *
+     * @param array{Дата: string, Инструмент: string} $day
+     */
+    private static function checkDay(
+        CheckRunner $runner,
+        PDO $pdo,
+        DayRepository $days,
+        string $label,
+        array $day,
+        string $today,
+        int $noDataDays,
+        int $weekFirstDay
+    ): void {
+        $instrument = $day['Инструмент'];
+        $date = $day['Дата'];
+        $group = self::groupRow($pdo, $instrument);
+
+        if ($group === null) {
+            $runner->fail($label, 'группа не найдена: ' . $instrument);
+
+            return;
+        }
+
+        $rows = $days->dayForView($instrument, $date);
+        $dayRow = $days->dayRow($instrument, $date);
+        $bounds = (new MetaRepository($pdo))->dates($instrument);
+        $normValue = $dayRow === null ? null : ($dayRow['НормаОплаты'] ?? null);
+        $norm = $normValue === null || (string) $normValue === '' ? null : (float) $normValue;
+        $paid = $norm !== null && $norm > 0.0;
+
+        $data = DayController::screenData(
+            $group,
+            $date,
+            $today,
+            null,
+            $dayRow,
+            $rows,
+            $bounds,
+            self::repositoryFacts($days, $instrument),
+            $noDataDays,
+            $weekFirstDay
+        );
+
+        $table = self::table($data);
+
+        $runner->assertSame(
+            count($rows),
+            count($table),
+            $label . ' (' . $date . '): число строк таблицы — по занятости'
+        );
+
+        $expected = self::expectedRows($rows, $paid);
+        $problems = [];
+
+        foreach ($expected as $index => $row) {
+            foreach ($row as $key => $value) {
+                $actual = $table[$index][$key] ?? null;
+
+                if ($actual !== $value) {
+                    $problems[] = ($index + 1) . '. ' . $key . ': ожидалось «' . $value . '», получено «' . (string) $actual . '»';
+                }
+            }
+        }
+
+        $runner->assertSame(
+            '',
+            implode('; ', array_slice($problems, 0, self::SHOWN_PROBLEMS)),
+            $label . ' (' . $date . '): все клетки строк — по сырым данным'
+        );
+
+        $state = self::state($rows !== [], $norm, $date, $today, $noDataDays, $bounds['ПерваяДата']);
+        $runner->assertSame($state, $data['state'], $label . ' (' . $date . '): состояние дня — по сырым данным');
+        $runner->assertSame(
+            self::WORDS[$state] ?? null,
+            $data['stateWord'],
+            $label . ' (' . $date . '): слово о состоянии'
+        );
+        $runner->assertSame(
+            self::WORD_CLASSES[$state] ?? null,
+            $data['wordClass'],
+            $label . ' (' . $date . '): класс слова о состоянии'
+        );
+        $runner->assertSame($paid, $data['paid'], $label . ' (' . $date . '): признак «день оплачен» — по норме');
+
+        self::checkDetails($runner, $label, $date, $rows, $table);
+
+        if (self::cells($data) === []) {
+            $runner->fail($label . ' (' . $date . ')', 'календарь дня пуст: ни одной клетки');
+
+            return;
+        }
+
+        // Клетки календаря сверяются со своим запросом, а не с DayRepository::calendar: он отдаёт
+        // экрану факты, и расхождение между двумя чтениями должно быть видно.
+        [$from, $to] = self::rangeOf(self::cells($data));
+        $monthFacts = self::monthFacts($pdo, $instrument, $from, $to);
+        $runner->assertSame(
+            [],
+            self::cellProblems($data, $monthFacts, $today, $noDataDays, $bounds['ПерваяДата']),
+            $label . ' (' . $date . '): клетки календаря месяца — по сырым данным'
+        );
+
+        $html = self::flatten(self::render(self::view(), $data));
+        $runner->assertSame(
+            $paid,
+            str_contains($html, '<td>Оплата</td>'),
+            $label . ' (' . $date . '): столбец оплаты — по норме дня'
+        );
+        $runner->assertSame(
+            $paid && $norm !== null,
+            str_contains($html, 'Норма оплаты: ' . self::rate($normValue) . ' ₽/час'),
+            $label . ' (' . $date . '): строка нормы оплаты — по норме дня'
+        );
+    }
+
+    /**
+     * Строки, ради которых день и выбирался: вне учёта и со статусом не «ОК». Если таких строк
+     * в дне нет, случай помечается пропущенным, а не считается пройденным.
+     *
+     * @param list<array<string, mixed>> $rows
+     * @param list<array<string, string>> $table
+     */
+    private static function checkDetails(CheckRunner $runner, string $label, string $date, array $rows, array $table): void
+    {
+        $ignored = null;
+        $other = null;
+
+        foreach ($rows as $index => $row) {
+            if ($ignored === null && (int) $row['Учёт'] === 0) {
+                $ignored = $table[$index];
+            }
+            if ($other === null && (string) $row['Статус'] !== 'ОК') {
+                $other = $table[$index];
+            }
+        }
+
+        if ($ignored === null) {
+            $runner->skip($label . ' (' . $date . '): строка вне учёта', 'в этом дне строк с нулевым учётом нет');
+        } else {
+            $runner->assertSame(
+                'НЕ УЧИТЫВАЕТСЯ',
+                $ignored['Баллы'],
+                $label . ' (' . $date . '): строка вне учёта — «НЕ УЧИТЫВАЕТСЯ»'
+            );
+            $runner->assertTrue(
+                str_contains($ignored['Класс'], 'ignore'),
+                $label . ' (' . $date . '): строка вне учёта помечена классом ignore'
+            );
+        }
+
+        if ($other === null) {
+            $runner->skip($label . ' (' . $date . '): строка со статусом не «ОК»', 'в этом дне строк со статусом не «ОК» нет');
+        } else {
+            $runner->assertSame(
+                '',
+                $other['Время'],
+                $label . ' (' . $date . '): у строки со статусом не «ОК» времени нет'
+            );
+            $runner->assertSame(
+                '',
+                $other['Оплата'],
+                $label . ' (' . $date . '): у строки со статусом не «ОК» оплаты нет'
+            );
+            $runner->assertTrue(
+                str_contains($other['Класс'], 'ill'),
+                $label . ' (' . $date . '): строка со статусом не «ОК» помечена классом ill'
+            );
+        }
+    }
+
+    // ─── Данные проверки ─────────────────────────────────────────────────────────
+
+    /**
+     * День выбирается по данным, а не по названию группы (решение 32): берётся день, в котором
+     * больше всего строк «интересных» — вне учёта или со статусом не «ОК», — а среди равных самый
+     * полный. Так в проверку попадают ветви, ради которых она и написана.
+     */
+    /**
+     * @return array{Дата: string, Инструмент: string}|null
+     */
+    private static function pickDay(PDO $pdo, string $condition): ?array
+    {
+        $statement = $pdo->prepare(
+            'SELECT z.Дата AS Дата, z.Инструмент AS Инструмент,'
+            . ' SUM(m.Учёт = 0) + SUM(z.Статус <> ?) AS Интересных, COUNT(*) AS Строк'
+            . ' FROM Занятость z'
+            . ' JOIN Музыканты m ON m.Фамилия = z.Фамилия AND m.Имя = z.Имя AND m.Инструмент = z.Инструмент'
+            . ' JOIN Дни d ON d.Дата = z.Дата AND d.Инструмент = z.Инструмент'
+            . ' WHERE ' . $condition
+            . ' GROUP BY z.Дата, z.Инструмент'
+            . ' ORDER BY Интересных DESC, Строк DESC, z.Дата DESC LIMIT 1'
+        );
+        $statement->execute(['ОК']);
+
+        /** @var array{Дата: string, Инструмент: string}|false $row */
+        $row = $statement->fetch();
+
+        return $row === false ? null : ['Дата' => (string) $row['Дата'], 'Инструмент' => (string) $row['Инструмент']];
+    }
+
+    /**
+     * Факты месяца для проверки — своим запросом, а не тем, которым их читает DayRepository.
+     * Смысл тот же, запись другая: строка дня даёт норму, занятость даёт число строк; занятость
+     * без строки дня не считается (её и экран не покажет), строка дня без занятости считается
+     * нулём — и это как раз то, что делает день выходным при живой норме.
+     *
+     * @return array<string, array{Дата: string, НормаОплаты: float|null, Строк: int}>
+     */
+    private static function monthFacts(PDO $pdo, string $instrument, string $from, string $to): array
+    {
+        $statement = $pdo->prepare(
+            'SELECT d.Дата AS Дата, d.НормаОплаты AS НормаОплаты,'
+            . ' (SELECT COUNT(*) FROM Занятость z'
+            . ' JOIN Музыканты m ON m.Фамилия = z.Фамилия AND m.Имя = z.Имя AND m.Инструмент = z.Инструмент'
+            . ' WHERE z.Дата = d.Дата AND z.Инструмент = d.Инструмент) AS Строк'
+            . ' FROM Дни d WHERE d.Инструмент = ? AND d.Дата BETWEEN ? AND ?'
+        );
+        $statement->execute([$instrument, $from, $to]);
+
+        /** @var array<int, array<string, mixed>> $rows */
+        $rows = $statement->fetchAll();
+        $facts = [];
+
+        foreach ($rows as $row) {
+            $date = (string) $row['Дата'];
+            $facts[$date] = [
+                'Дата' => $date,
+                'НормаОплаты' => $row['НормаОплаты'] === null || $row['НормаОплаты'] === ''
+                    ? null
+                    : (float) $row['НормаОплаты'],
+                'Строк' => (int) $row['Строк'],
+            ];
+        }
+
+        return $facts;
+    }
+
+    /**
+     * @return array{Инструмент: string, Instrument: string, Ирм: string, НормаОплаты: float|null}|null
+     */
+    private static function groupRow(PDO $pdo, string $instrument): ?array
+    {
+        $statement = $pdo->prepare('SELECT Инструмент, Instrument, Ирм, НормаОплаты FROM Группы WHERE Инструмент = ? LIMIT 1');
+        $statement->execute([$instrument]);
+
+        /** @var array{Инструмент: string, Instrument: string, Ирм: string, НормаОплаты: float|null}|false $row */
+        $row = $statement->fetch();
+
+        return $row === false ? null : $row;
+    }
+
+    // ─── Ожидания ────────────────────────────────────────────────────────────────
+
+    /**
+     * Ожидаемые клетки строки дня — своим счётом.
+     *
+     * Повторяются здесь правила печати: сколько знаков у баллов, где знак рубля, что печатается
+     * вместо времени у человека со статусом не «ОК» и что вместо баллов у строки вне учёта.
+     * Формулу проверка не пересчитывает: баллы, оплату и неоплаченное время считает база, и за них
+     * отвечает DayChecks — здесь важен только показ.
+     *
+     * @param list<array<string, mixed>> $rows строки, как их отдал DayRepository
+     *
+     * @return list<array<string, string>>
+     */
+    private static function expectedRows(array $rows, bool $paid): array
+    {
+        $table = [];
+        $number = 0;
+
+        foreach ($rows as $row) {
+            $accounting = (int) $row['Учёт'];
+            $status = (string) $row['Статус'];
+            $worked = $status === 'ОК';
+            $counted = $accounting !== 0 && $worked;
+
+            if ($counted) {
+                $number++;
+            }
+
+            $table[] = [
+                'Номер' => $counted ? (string) $number : '',
+                'Фамилия' => (string) $row['Фамилия'],
+                'Имя' => (string) $row['Имя'],
+                'Статус' => $status,
+                'Время' => $worked ? self::minutes((int) $row['Время']) : '',
+                'Оплата' => $paid && $worked ? self::payment($row['Оплата']) : '',
+                'Неоплаченное' => $paid && $worked ? self::minutes((int) $row['НеоплаченноеВремя']) : '',
+                'Баллы' => $accounting === 0
+                    ? 'НЕ УЧИТЫВАЕТСЯ'
+                    : ($worked ? self::points((float) $row['Баллы']) : ''),
+                'Класс' => trim(($accounting === 0 ? 'ignore' : '') . ' ' . ($worked ? '' : 'ill')),
+            ];
+        }
+
+        return $table;
+    }
+
+    /**
+     * Состояние дня — своё правило, через strtotime, а не через DayState::of: проверка, зовущая
+     * DayState, повторит его ответ и на ошибке в нём останется зелёной.
+     */
+    private static function state(
+        bool $worked,
+        ?float $norm,
+        string $date,
+        string $today,
+        int $noDataDays,
+        ?string $firstDate
+    ): string {
+        if ($worked) {
+            return $norm !== null && $norm > 0.0 ? 'paid' : 'working';
+        }
+
+        if ($firstDate !== null && $date < $firstDate) {
+            return 'out_of_range';
+        }
+
+        $boundary = date('Y-m-d', (int) strtotime($today . ' -' . $noDataDays . ' days'));
+
+        return $date <= $boundary ? 'day_off' : 'no_data';
+    }
+
+    /**
+     * Расхождения по клеткам календаря: класс, подпись и выделение. Пусто — всё сошлось.
+     * Ссылка сверяется отдельно: она не следует из состояния дня, а собирается из имени группы.
+     *
+     * @param array<string, mixed>                                                 $data
+     * @param array<string, array{Дата: string, НормаОплаты: float|null, Строк: int}> $facts
+     *
+     * @return list<string>
+     */
+    private static function cellProblems(array $data, array $facts, string $today, int $noDataDays, ?string $firstDate): array
+    {
+        $problems = [];
+
+        foreach (self::cells($data) as $cell) {
+            $date = (string) $cell['Дата'];
+            $fact = $facts[$date] ?? null;
+            $state = self::state(
+                $fact !== null && $fact['Строк'] > 0,
+                $fact === null ? null : $fact['НормаОплаты'],
+                $date,
+                $today,
+                $noDataDays,
+                $firstDate
+            );
+
+            $selected = $date === (string) $data['date'];
+            $inMonth = (bool) $cell['ВМесяце'];
+            $selection = $selected
+                ? ($inMonth ? 'selected' : 'selected_another_month')
+                : ($inMonth ? '' : 'another_month');
+
+            $expected = [
+                'Число' => substr($date, 8, 2),
+                'Класс' => self::CELL_CLASSES[$state],
+                'КлассКлетки' => trim($selection . ' ' . ($state === 'paid' ? 'day_paid' : '')),
+                'КлассСсылки' => $state === 'paid' ? '' : self::CELL_CLASSES[$state],
+                'Подпись' => self::LABELS[$state],
+                'Выбран' => $selected,
+            ];
+
+            foreach ($expected as $key => $value) {
+                $actual = $cell[$key] ?? null;
+
+                if ($actual !== $value) {
+                    $problems[] = $date . ' ' . $key . ': ожидалось «' . (string) $value . '», получено «' . (string) $actual . '»';
+                }
+            }
+        }
+
+        return array_slice($problems, 0, self::SHOWN_PROBLEMS);
+    }
+
+    // ─── Числа и время: второй записью того же правила ───────────────────────────
+
+    private static function minutes(int $minutes): string
+    {
+        $hours = intdiv($minutes, 60);
+        $rest = $minutes % 60;
+        $text = self::numeral($hours, 'час', 'часа', 'часов');
+
+        if ($rest > 0) {
+            $text .= ' ' . self::numeral($rest, 'минута', 'минуты', 'минут');
+        }
+
+        return $text;
+    }
+
+    private static function numeral(int $count, string $one, string $few, string $many): string
+    {
+        $rest = $count % 100;
+
+        if ($rest >= 10 && $rest < 20) {
+            return $count . ' ' . $many;
+        }
+
+        return match ($rest % 10) {
+            1 => $count . ' ' . $one,
+            2, 3, 4 => $count . ' ' . $few,
+            default => $count . ' ' . $many,
+        };
+    }
+
+    private static function points(float $value): string
+    {
+        return number_format(
+            round($value, PointsFormula::DISPLAY_PRECISION),
+            PointsFormula::DISPLAY_PRECISION,
+            ',',
+            ''
+        );
+    }
+
+    private static function payment(mixed $value): string
+    {
+        if ($value === null || $value === '') {
+            return '';
+        }
+
+        return (int) $value . '₽';
+    }
+
+    private static function rate(mixed $value): string
+    {
+        if ($value === null || $value === '') {
+            return '';
+        }
+
+        $number = (float) $value;
+
+        return $number === floor($number)
+            ? (string) (int) $number
+            : rtrim(rtrim(number_format($number, 2, ',', ''), '0'), ',');
+    }
+
+    // ─── Служебное ───────────────────────────────────────────────────────────────
+
+    /**
+     * Данные экрана дня на выдуманных строках. Диапазон, который экран запросил у календаря,
+     * запоминается в $range: иначе потерянные клетки соседних месяцев прошли бы незамеченными.
+     *
+     * @param list<array<string, mixed>>                                              $rows
+     * @param array<string, mixed>|null                                               $dayRow
+     * @param array<string, array{Дата: string, НормаОплаты: float|null, Строк: int}> $facts
+     * @param array{0: string, 1: string}|null                                        $range
+     *
+     * @return array<string, mixed>
+     */
+    private static function screen(
+        array $rows,
+        string $date,
+        ?array $dayRow = null,
+        array $facts = [],
+        ?string $month = null,
+        ?string $firstDate = null,
+        string $today = self::TODAY,
+        int $weekFirstDay = self::WEEK_FIRST_DAY,
+        ?array &$range = null
+    ): array {
+        return DayController::screenData(
+            self::group(),
+            $date,
+            $today,
+            $month,
+            $dayRow,
+            $rows,
+            ['ПерваяДата' => $firstDate, 'ПоследняяДата' => null],
+            self::factsCallback($facts, $range),
+            self::NO_DATA_DAYS,
+            $weekFirstDay
+        );
+    }
+
+    /**
+     * Факты календаря как функция: экран запрашивает диапазон, проверка отдаёт заготовленное
+     * и запоминает, что именно у неё спросили.
+     *
+     * @param array<string, array{Дата: string, НормаОплаты: float|null, Строк: int}> $facts
+     * @param array{0: string, 1: string}|null                                        $range
+     *
+     * @return callable(string, string): array<string, array{Дата: string, НормаОплаты: float|null, Строк: int}>
+     */
+    private static function factsCallback(array $facts, ?array &$range): callable
+    {
+        return static function (string $from, string $to) use ($facts, &$range) {
+            $range = [$from, $to];
+
+            return $facts;
+        };
+    }
+
+    /**
+     * Факты календаря в бою читает DayRepository: экран получает их тем же путём, что и на сайте.
+     *
+     * @return callable(string, string): array<string, array{Дата: string, НормаОплаты: float|null, Строк: int}>
+     */
+    private static function repositoryFacts(DayRepository $days, string $instrument): callable
+    {
+        return static fn (string $from, string $to) => $days->calendar($instrument, $from, $to);
+    }
+
+    /**
+     * Диапазон показанной сетки — по самим клеткам: проверка не должна доверять MonthGrid,
+     * который эту сетку построил.
+     *
+     * @param list<array<string, mixed>> $cells
+     *
+     * @return array{0: string, 1: string}
+     */
+    private static function rangeOf(array $cells): array
+    {
+        $from = '';
+        $to = '';
+
+        foreach ($cells as $cell) {
+            $date = (string) $cell['Дата'];
+
+            if ($from === '' || $date < $from) {
+                $from = $date;
+            }
+            if ($to === '' || $date > $to) {
+                $to = $date;
+            }
+        }
+
+        return [$from, $to];
+    }
+
+    /**
+     * Шаблоны зовут e(), url() и asset(): их подключает точка входа, а прогон проверок в неё
+     * не заходит — поэтому помощники подключаются здесь.
+     */
+    private static function view(): View
+    {
+        require_once dirname(__DIR__, 2) . '/src/Support/View/helpers.php';
+
+        return new View(dirname(__DIR__, 2) . '/views', 'layout.php', []);
+    }
+
+    /**
+     * Разметка дня: календарь собирается отдельным шаблоном — как в контроллере.
+     *
+     * @param array<string, mixed> $data
+     */
+    private static function render(View $view, array $data): string
+    {
+        $data['calendarHtml'] = $view->renderPartial('day/calendar.php', $data);
+
+        return $view->renderPartial('day/show.php', $data);
+    }
+
+    /** Пробелы вокруг клеток в разметке не значат ничего: перед сверкой они сводятся к одному. */
+    private static function flatten(string $html): string
+    {
+        return trim((string) preg_replace('/\s+/', ' ', $html));
+    }
+
+    /**
+     * @param array<string, mixed> $data
+     *
+     * @return list<array<string, string>>
+     */
+    private static function table(array $data): array
+    {
+        /** @var list<array<string, string>> $rows */
+        $rows = $data['rows'];
+
+        return $rows;
+    }
+
+    /**
+     * @param array<string, mixed> $data
+     *
+     * @return list<array<string, mixed>>
+     */
+    private static function cells(array $data): array
+    {
+        /** @var list<array<string, mixed>> $cells */
+        $cells = $data['calendar'];
+
+        return $cells;
+    }
+
+    /**
+     * @param array<string, mixed> $data
+     *
+     * @return array<string, mixed>
+     */
+    private static function cell(array $data, string $date): array
+    {
+        foreach (self::cells($data) as $cell) {
+            if ((string) $cell['Дата'] === $date) {
+                return $cell;
+            }
+        }
+
+        throw new \RuntimeException('В календаре нет клетки: ' . $date);
+    }
+
+    /**
+     * @return array{Инструмент: string, Instrument: string, Ирм: string, НормаОплаты: float|null}
+     */
+    private static function group(): array
+    {
+        return [
+            'Инструмент' => 'test_group',
+            'Instrument' => 'test_group',
+            'Ирм' => 'Икс',
+            'НормаОплаты' => null,
+        ];
+    }
+
+    /**
+     * Четыре строки — четыре ветви показа: считанная, вне учёта, статус не «ОК» и оба признака
+     * сразу.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private static function sampleRows(): array
+    {
+        return [
+            ['Фамилия' => 'Иванов', 'Имя' => 'Пётр', 'Учёт' => 1, 'Статус' => 'ОК', 'Время' => 300, 'Оплата' => 5000, 'НеоплаченноеВремя' => 127, 'Баллы' => 1.0625],
+            ['Фамилия' => 'Петров', 'Имя' => 'Илья', 'Учёт' => 0, 'Статус' => 'ОК', 'Время' => 60, 'Оплата' => 1000, 'НеоплаченноеВремя' => 0, 'Баллы' => 0.5],
+            ['Фамилия' => 'Сидоров', 'Имя' => 'Анна', 'Учёт' => 1, 'Статус' => 'Б', 'Время' => 0, 'Оплата' => 0, 'НеоплаченноеВремя' => 0, 'Баллы' => 0.0],
+            ['Фамилия' => 'Кузнецов', 'Имя' => 'Лев', 'Учёт' => 0, 'Статус' => 'О', 'Время' => 30, 'Оплата' => 0, 'НеоплаченноеВремя' => 0, 'Баллы' => 0.0],
+        ];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private static function sampleDayRow(): array
+    {
+        return [
+            'НормаОплаты' => 1000,
+            'Комментарий' => 'платили всем',
+            'ФамилияРедактора' => 'Правкин',
+            'ИмяРедактора' => 'Олег',
+            'МоментИзменения' => '2026-12-08 21:15:00',
+        ];
+    }
+
+    /**
+     * Факты декабря 2026: оплаченный день, рабочий без нормы, норма без работы и «данных нет».
+     *
+     * @return array<string, array{Дата: string, НормаОплаты: float|null, Строк: int}>
+     */
+    private static function sampleFacts(): array
+    {
+        return [
+            '2026-12-03' => ['Дата' => '2026-12-03', 'НормаОплаты' => 1000.0, 'Строк' => 0],
+            '2026-12-06' => ['Дата' => '2026-12-06', 'НормаОплаты' => null, 'Строк' => 0],
+            '2026-12-07' => ['Дата' => '2026-12-07', 'НормаОплаты' => 1000.0, 'Строк' => 3],
+            '2026-12-09' => ['Дата' => '2026-12-09', 'НормаОплаты' => null, 'Строк' => 2],
+        ];
+    }
+}

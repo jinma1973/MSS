@@ -8,6 +8,7 @@ use App\Support\Config\Config;
 use App\Support\View\View;
 use App\Tests\Checks\CalendarChecks;
 use App\Tests\Checks\DayChecks;
+use App\Tests\Checks\DayScreenChecks;
 use App\Tests\Checks\GroupChecks;
 use App\Tests\Checks\MetaChecks;
 use App\Tests\Checks\PeriodChecks;
@@ -66,6 +67,7 @@ final class TestsController
         PeriodChecks::run($runner, $pdo);
         StatsChecks::run($runner, $pdo);
         SettingsChecks::run($runner, $pdo, $this->config);
+        DayScreenChecks::run($runner, $pdo, $this->config);
 
         $this->view->render('tests.php', [
             'title' => 'Проверки',
