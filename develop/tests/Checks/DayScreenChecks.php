@@ -91,6 +91,22 @@ final class DayScreenChecks
         'out_of_range' => null,
     ];
 
+    /**
+     * Ожидание адреса строится от базового пути — так же, как его читает url() (записка, §1).
+     *
+     * Адрес страницы — это не свойство показа, а вход среды: развёртывание под шлюзом разработки
+     * живёт в /develop/, и адреса там начинаются с /develop, а консольный прогон базового пути не
+     * объявляет и видит те же ссылки без него. Проверка, вписанная без базового пути, краснеет
+     * только на веб-прогоне — то есть на том развёртывании, которое открывает заказчик. Поэтому
+     * путь в ожидании складывается с базовым путём здесь, а не подставляется готовым.
+     */
+    private static function address(string $path): string
+    {
+        $base = defined('APP_BASE') ? (string) APP_BASE : '';
+
+        return $base . $path;
+    }
+
     public static function run(CheckRunner $runner, ?PDO $pdo, Config $config): void
     {
         self::rowsOfDay($runner);
@@ -334,22 +350,22 @@ final class DayScreenChecks
         );
 
         $runner->assertSame(
-            '/day/test_group/2026-12-09',
+            self::address('/day/test_group/2026-12-09'),
             self::cell($data, '2026-12-09')['Ссылка'],
             'ссылка клетки месяца дня — без подсказки о месяце'
         );
         $runner->assertSame(
-            '/day/test_group/2026-11-30',
+            self::address('/day/test_group/2026-11-30'),
             $outside['Ссылка'],
             'ссылка клетки ведёт на сам день: месяц показа берётся из дня, как в v2'
         );
         $runner->assertSame(
-            '/day/test_group/2026-12-08?month=2026-11',
+            self::address('/day/test_group/2026-12-08?month=2026-11'),
             $data['nav']['ПредМесяц'],
             'навигация: предыдущий месяц'
         );
         $runner->assertSame(
-            '/day/test_group/2026-12-08?month=2027-12',
+            self::address('/day/test_group/2026-12-08?month=2027-12'),
             $data['nav']['СледГод'],
             'навигация: следующий год'
         );
@@ -358,7 +374,11 @@ final class DayScreenChecks
 
         $dayNav = $data['nav']['День'];
         $runner->assertSame(
-            ['Число' => '08', 'Пред' => '/day/test_group/2026-12-07', 'След' => '/day/test_group/2026-12-09'],
+            [
+                'Число' => '08',
+                'Пред' => self::address('/day/test_group/2026-12-07'),
+                'След' => self::address('/day/test_group/2026-12-09'),
+            ],
             $dayNav,
             'строка дней ведёт на соседние дни, когда день попал в сетку'
         );
@@ -490,7 +510,8 @@ final class DayScreenChecks
         $runner->assertTrue(
             str_contains(
                 self::flatten($calendarHtml),
-                '<td><a class="day_off" title="Выходной день" href="/day/test_group/2026-12-02">02</a></td>'
+                '<td><a class="day_off" title="Выходной день" href="'
+                . self::address('/day/test_group/2026-12-02') . '">02</a></td>'
             ),
             'календарь: клетка выходного — ссылка с классом и подписью'
         );
