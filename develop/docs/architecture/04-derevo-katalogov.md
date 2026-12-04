@@ -23,7 +23,8 @@
       day.js                 (дальше) инлайн из edit_day.php v2, только ASCII
     src/
       .htaccess              прямой доступ закрыт
-      Http/Controller/       тонкие контроллеры: HealthController, TestsController, DayController (экран дня)
+      Http/Controller/       тонкие контроллеры: HealthController, TestsController, DayController (экран дня),
+                             SumController (сумма за период: три вида)
       Http/Middleware/       DevGateway — шлюз разработки
       Infrastructure/Database/  Connection — PDO; PointsSql — формула в SQL;
                              DayRepository — день на просмотр и на правку, календарь месяца;
@@ -31,6 +32,7 @@
                              статистики; GroupRepository, MetaRepository, SettingsRepository —
                              группы, границы учёта и настройки
       Support/View/          View.php, helpers.php (e(), url(), asset()), Format.php (числа на экране)
+      Support/Date/          DateText — "это дата?" одним правилом для периода и для дня
       Support/Router/        Router.php, RouteMatch.php
       Support/Config/        Config.php
       Support/Session/       Session.php
@@ -40,25 +42,30 @@
       Domain/Day/            MonthGrid — клетки месяца; DayState — состояние дня: одно правило
                              сразу для экрана дня и для клетки календаря; CalendarNames — названия
                              месяцев и дней недели
+      Domain/Sum/            PeriodRange — период из адреса и подстановки; PointsColor — цвет по
+                             числу баллов; PointsDiagram — геометрия картинки
     views/
       .htaccess              прямой доступ закрыт
       layout.php  health.php  tests.php
       day/                   экран дня: show.php (день), calendar.php (месяц)
+      sum/                   экран суммы: show.php (таблица, дни и часы, слова), diagram.php (картинка)
       errors/  gateway/
-      (дальше) summary/  statistics/  settings/
+      (дальше) statistics/  corrections/  history/  settings/
     tests/
       .htaccess              прямой доступ к tests/ закрыт
       Checks/                случаи: PointsChecks (формула и согласие PHP↔SQL),
                              DayChecks (день из базы), PeriodChecks, StatsChecks,
                              GroupChecks, MetaChecks, SettingsChecks, CalendarChecks
                              (сетка месяца, состояние дня, календарь в базе),
-                             DayScreenChecks (экран дня: строки таблицы, календарь, разметка)
+                             DayScreenChecks (экран дня: строки таблицы, календарь, разметка),
+                             SumScreenChecks (сумма за период: период в адресе, цвет, диаграмма,
+                             вид, что напечатано, разметка, тот же экран на копии)
       Support/               CheckRunner — прогон без зависимостей
       run.php                консольный прогон (CLI PHP по SSH)
       progon.sh              тот же прогон целиком (PHPStan и случаи) короткой командой
     docs/                    эта записка
       00-nachalo-raboty.md   точка входа: что читать, правила, команды, где мы сейчас
-      architecture.md        оглавление разделов 1–16
+      architecture.md        оглавление разделов 1–17
       sql-layer.md           оглавление разделов слоя 1–13
       architecture/  sql-layer/
   <старая система>           файлы v2 в корне рабочей копии
