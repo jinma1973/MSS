@@ -12,6 +12,7 @@ use App\Infrastructure\Database\DayRepository;
 use App\Infrastructure\Database\GroupRepository;
 use App\Infrastructure\Database\MetaRepository;
 use App\Infrastructure\Database\SettingsRepository;
+use App\Infrastructure\Database\SqlLog;
 use App\Support\Config\Config;
 use App\Support\Config\Settings;
 use App\Support\View\Format;
@@ -45,6 +46,7 @@ final class DayController
     public function __construct(
         private readonly Config $config,
         private readonly View $view,
+        private readonly SqlLog $sqlLog,
     ) {
     }
 
@@ -60,7 +62,9 @@ final class DayController
         // Массив вместо строки (?month[]=1) — не «месяц», так что подсказка просто не применяется.
         $month = is_string($_GET['month'] ?? null) ? (string) $_GET['month'] : null;
 
-        $pdo = Connection::create((array) $this->config->get('db', []));
+        // Соединение со счётчиком запросов (§16): время каждого запроса уходит в подвал
+        // страницы. Счётчик выключен по умолчанию, и тогда это обычное соединение.
+        $pdo = Connection::create((array) $this->config->get('db', []), $this->sqlLog);
         $groups = new GroupRepository($pdo);
         $group = $groups->byLatin($latin) ?? $groups->byRussian($latin);
 

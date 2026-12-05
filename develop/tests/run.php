@@ -25,6 +25,7 @@ use App\Tests\Checks\MetaChecks;
 use App\Tests\Checks\PeriodChecks;
 use App\Tests\Checks\PointsChecks;
 use App\Tests\Checks\SettingsChecks;
+use App\Tests\Checks\SqlLogChecks;
 use App\Tests\Checks\StatsChecks;
 use App\Tests\Checks\SumScreenChecks;
 use App\Tests\Support\CheckRunner;
@@ -35,6 +36,12 @@ if (PHP_SAPI !== 'cli') {
     echo "Только для консоли: php tests/run.php\n";
 
     return;
+}
+
+// Точка входа объявляет APP_ROOT до подключения помощников: от него считается путь к статике
+// (asset). Прогон собирает настоящий каркас страницы, поэтому и окружение объявляет такое же.
+if (!defined('APP_ROOT')) {
+    define('APP_ROOT', dirname(__DIR__));
 }
 
 require dirname(__DIR__) . '/autoload.php';
@@ -132,6 +139,12 @@ StatsChecks::run($runner, $pdo);
 SettingsChecks::run($runner, $pdo, $config);
 DayScreenChecks::run($runner, $pdo, $config);
 SumScreenChecks::run($runner, $pdo);
+
+// Счётчик запросов — последним: он проверяет и каркас страницы, и само соединение, то есть то,
+// на чём стоят все предыдущие проверки. Соединение он открывает своё и с теми же параметрами,
+// что прогон: у страницы и у команды они разные (см. --host выше), и проверка не должна
+// зависеть от того, откуда её запустили.
+SqlLogChecks::run($runner, $pdo, $db);
 
 echo "Проверки СУЗМ\n";
 echo 'PHP:  ' . PHP_VERSION . ' (' . PHP_SAPI . ")\n";

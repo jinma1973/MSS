@@ -83,3 +83,18 @@ a.out_of_range_date {color: #A0A000}
 h2 {font-size: 16pt; font-family: Arial; font-weight: bold}
 code {font-family: monospace}
 button, input, select, textarea {font-size: 12pt; font-family: Verdana}
+/*
+ * Диагностический подвал страницы (§16): сколько времени заняли запросы к базе и какие именно.
+ * Блок включается двумя ключами config.php (diagnostics.sql_time и diagnostics.sql_queries)
+ * и по умолчанию выключен, поэтому правила лежат наготове, а не «на всякий случай» в разметке.
+ *
+ * Подвал нарочно мелкий и приглушённый: это служебная справка, а не часть экрана. Стоит он под
+ * каркасом во всю ширину, и длинный запрос переносится (pre-wrap), а не растягивает страницу
+ * вбок: на телефоне горизонтальной прокрутки быть не должно.
+ */
+.sql_log {margin: 0.4cm 0.8cm; padding-top: 0.2cm; border-top: 1px solid silver; color: #606060}
+.sql_log_total {margin: 0.2cm 0; font-size: 9pt; font-family: monospace}
+.sql_log_list {margin: 0.2cm 0; padding-left: 1cm}
+.sql_log_list li {margin-bottom: 0.3cm}
+.sql_log_ms {font-size: 9pt; font-family: monospace; color: #909090}
+.sql_log pre {margin: 0; font-size: 9pt; font-family: monospace; white-space: pre-wrap; word-break: break-word}

@@ -13,6 +13,7 @@ use App\Http\Controller\HealthController;
 use App\Http\Controller\SumController;
 use App\Http\Controller\TestsController;
 use App\Http\Middleware\DevGateway;
+use App\Infrastructure\Database\SqlLog;
 use App\Support\Config\Config;
 use App\Support\Router\Router;
 use App\Support\Session\Session;
@@ -55,9 +56,19 @@ define('APP_CONFIG_DIR', $config->directory());
 // 3. Часовой пояс — из настроек, а не из php.ini.
 date_default_timezone_set((string) $config->get('app.timezone', 'Europe/Moscow'));
 
+// Диагностический подвал (§16). Счётчик заводится до вида и до соединений: его получают
+// и каркас — чтобы было что показать, — и контроллеры — чтобы было куда записывать.
+// Оба ключа выключены по умолчанию, и тогда счётчика в приложении нет вовсе: контроллеры
+// открывают обычное PDO.
+$sqlLog = new SqlLog(
+    (bool) $config->get('diagnostics.sql_time', false),
+    (bool) $config->get('diagnostics.sql_queries', false),
+);
+
 $view = new View(APP_ROOT . '/views', 'layout.php', [
     'appName' => (string) $config->get('app.name', 'Система учёта'),
     'sessionIdle' => (int) $config->get('app.session.idle', 1800),
+    'sqlLog' => $sqlLog,
 ]);
 
 set_exception_handler(static function (Throwable $e) use ($view, $config): void {
@@ -107,23 +118,23 @@ if (!$gateway->handle()) {
 // 6. Маршрутизация.
 $router = new Router(APP_BASE);
 
-$health = new HealthController($config, $view);
+$health = new HealthController($config, $view, $sqlLog);
 $router->get('/', [$health, 'index']);
 
 // Проверки вместо PHPUnit: Composer на хосте недоступен, vendor/ выгрузить нечем
 // (architecture.md §1). Право «Техобслуживание» появится вместе с системой прав.
-$tests = new TestsController($config, $view);
+$tests = new TestsController($config, $view, $sqlLog);
 $router->get('/_tests', [$tests, 'index']);
 
 // Экран дня (architecture.md §5 и §7). Шаблон маршрута нарочно без проверок вида
 // {date:[0-9]{4}-[0-9]{2}-[0-9]{2}}: адрес разбирает DayController, чтобы опечатка в дате
 // давала 404 со списком групп, а не ответ маршрутизатора без него.
-$day = new DayController($config, $view);
+$day = new DayController($config, $view, $sqlLog);
 $router->get('/day/{group}/{date}', [$day, 'show']);
 
 // Экран суммы за период (architecture.md §6). Шаблон маршрута тоже без проверок: период
 // разбирает SumController — тогда непонятая дата даёт слова на экране, а не ответ без экрана.
-$sum = new SumController($config, $view);
+$sum = new SumController($config, $view, $sqlLog);
 $router->get('/sum/{group}', [$sum, 'show']);
 
 $router->get('/_ping', static function (): string {

@@ -26,12 +26,15 @@
       Http/Controller/       тонкие контроллеры: HealthController, TestsController, DayController (экран дня),
                              SumController (сумма за период: три вида)
       Http/Middleware/       DevGateway — шлюз разработки
-      Infrastructure/Database/  Connection — PDO; PointsSql — формула в SQL;
+      Infrastructure/Database/  Connection — PDO; SqlLog — счётчик запросов (текст и время),
+                             TimedPdo и TimedStatement — то же соединение с секундомером (§16);
+                             PointsSql — формула в SQL;
                              DayRepository — день на просмотр и на правку, календарь месяца;
                              PeriodRepository — сумма за период; StatsRepository — матрица
                              статистики; GroupRepository, MetaRepository, SettingsRepository —
                              группы, границы учёта и настройки
-      Support/View/          View.php, helpers.php (e(), url(), asset()), Format.php (числа на экране)
+      Support/View/          View.php, helpers.php (e(), url(), asset()), Format.php (числа на экране:
+                             минуты, баллы, рубли, часы, миллисекунды подвала)
       Support/Date/          DateText — "это дата?" одним правилом для периода и для дня
       Support/Router/        Router.php, RouteMatch.php
       Support/Config/        Config.php
@@ -46,7 +49,8 @@
                              числу баллов; PointsDiagram — геометрия картинки
     views/
       .htaccess              прямой доступ закрыт
-      layout.php  health.php  tests.php
+      layout.php             каркас страницы: меню, подвал, показ запросов (§16)
+      health.php  tests.php
       day/                   экран дня: show.php (день), calendar.php (месяц)
       sum/                   экран суммы: show.php (таблица, дни и часы, слова), diagram.php (картинка)
       errors/  gateway/
@@ -59,7 +63,8 @@
                              (сетка месяца, состояние дня, календарь в базе),
                              DayScreenChecks (экран дня: строки таблицы, календарь, разметка),
                              SumScreenChecks (сумма за период: период в адресе, цвет, диаграмма,
-                             вид, что напечатано, разметка, тот же экран на копии)
+                             вид, что напечатано, разметка, тот же экран на копии),
+                             SqlLogChecks (подвал: выключатели, счёт, разметка, соединение)
       Support/               CheckRunner — прогон без зависимостей
       run.php                консольный прогон (CLI PHP по SSH)
       progon.sh              тот же прогон целиком (PHPStan и случаи) короткой командой

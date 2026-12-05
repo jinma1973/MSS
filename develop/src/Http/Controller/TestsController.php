@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace App\Http\Controller;
 
 use App\Infrastructure\Database\Connection;
+use App\Infrastructure\Database\SqlLog;
 use App\Support\Config\Config;
 use App\Support\View\View;
 use App\Tests\Checks\CalendarChecks;
@@ -14,6 +15,7 @@ use App\Tests\Checks\MetaChecks;
 use App\Tests\Checks\PeriodChecks;
 use App\Tests\Checks\PointsChecks;
 use App\Tests\Checks\SettingsChecks;
+use App\Tests\Checks\SqlLogChecks;
 use App\Tests\Checks\StatsChecks;
 use App\Tests\Checks\SumScreenChecks;
 use App\Tests\Support\CheckRunner;
@@ -35,6 +37,7 @@ final class TestsController
     public function __construct(
         private readonly Config $config,
         private readonly View $view,
+        private readonly SqlLog $sqlLog,
     ) {
     }
 
@@ -46,9 +49,14 @@ final class TestsController
         $pdo = null;
         $error = '';
         $version = '';
+        // Параметры соединения нужны ещё и проверке счётчика: она открывает своё соединение
+        // с теми же настройками (tests/Checks/SqlLogChecks), и оно должно получиться таким же.
+        $db = (array) $this->config->get('db', []);
 
         try {
-            $pdo = Connection::create((array) $this->config->get('db', []));
+            // Соединение со счётчиком запросов (§16): запросы этой страницы, вместе с запросами
+            // самих проверок, попадают в её же подвал.
+            $pdo = Connection::create($db, $this->sqlLog);
             $version = (string) $pdo->query('SELECT VERSION()')->fetchColumn();
         } catch (Throwable $e) {
             // Отсутствие базы — не ошибка страницы: проверки на PHP выполнимы и без неё.
@@ -70,6 +78,9 @@ final class TestsController
         SettingsChecks::run($runner, $pdo, $this->config);
         DayScreenChecks::run($runner, $pdo, $this->config);
         SumScreenChecks::run($runner, $pdo);
+        // Счётчик запросов — последним: он проверяет и каркас, и само соединение, то есть то,
+        // на чём стоят все предыдущие проверки.
+        SqlLogChecks::run($runner, $pdo, $db);
 
         $this->view->render('tests.php', [
             'title' => 'Проверки',

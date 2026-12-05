@@ -11,6 +11,7 @@ use App\Infrastructure\Database\Connection;
 use App\Infrastructure\Database\GroupRepository;
 use App\Infrastructure\Database\MetaRepository;
 use App\Infrastructure\Database\PeriodRepository;
+use App\Infrastructure\Database\SqlLog;
 use App\Support\Config\Config;
 use App\Support\View\Format;
 use App\Support\View\View;
@@ -55,6 +56,7 @@ final class SumController
     public function __construct(
         private readonly Config $config,
         private readonly View $view,
+        private readonly SqlLog $sqlLog,
     ) {
     }
 
@@ -74,7 +76,9 @@ final class SumController
         // а не его значением: форма передаёт его скрытым полем с пустым значением.
         $details = isset($_GET['details']) && !is_array($_GET['details']);
 
-        $pdo = Connection::create((array) $this->config->get('db', []));
+        // Соединение со счётчиком запросов (§16): время каждого запроса уходит в подвал
+        // страницы. Счётчик выключен по умолчанию, и тогда это обычное соединение.
+        $pdo = Connection::create((array) $this->config->get('db', []), $this->sqlLog);
         $groups = new GroupRepository($pdo);
         $group = $groups->byLatin($latin) ?? $groups->byRussian($latin);
 

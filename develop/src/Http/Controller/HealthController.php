@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace App\Http\Controller;
 
 use App\Infrastructure\Database\Connection;
+use App\Infrastructure\Database\SqlLog;
 use App\Support\Config\Config;
 use App\Support\View\View;
 use Throwable;
@@ -17,6 +18,7 @@ final class HealthController
     public function __construct(
         private readonly Config $config,
         private readonly View $view,
+        private readonly SqlLog $sqlLog,
     ) {
     }
 
@@ -47,7 +49,9 @@ final class HealthController
         ];
 
         try {
-            $pdo = Connection::create((array) $this->config->get('db', []));
+            // Соединение со счётчиком запросов (§16): запросы этой страницы — в том числе
+            // те, что делают проверки, — попадают в её же подвал.
+            $pdo = Connection::create((array) $this->config->get('db', []), $this->sqlLog);
 
             $result['version'] = (string) $pdo->query('SELECT VERSION()')->fetchColumn();
             $result['sql_mode'] = (string) $pdo->query('SELECT @@SESSION.sql_mode')->fetchColumn();
