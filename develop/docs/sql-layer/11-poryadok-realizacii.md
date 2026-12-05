@@ -154,7 +154,8 @@
 44. `src/Infrastructure/Database/SqlLog.php` — счётчик запросов: текст и время каждой записи
     плюс итог.
 45. `src/Infrastructure/Database/TimedStatement.php` — объект запроса с секундомером: время
-    `execute()`.
+    `execute()`. Конструктор у класса объявлен закрытым: без него PDO не даёт классу ни одного
+    запроса, а открытый он запрещает сам (§2, решение 48).
 46. `src/Infrastructure/Database/TimedPdo.php` — соединение, которое отмечает запросы
     в счётчике.
 47. `src/Infrastructure/Database/Connection.php` — необязательный второй аргумент: со счётчиком
