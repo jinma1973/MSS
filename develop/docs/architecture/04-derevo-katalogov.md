@@ -24,7 +24,8 @@
     src/
       .htaccess              прямой доступ закрыт
       Http/Controller/       тонкие контроллеры: HealthController, TestsController, DayController (экран дня),
-                             SumController (сумма за период: три вида)
+                             SumController (сумма за период: три вида), StatsController (экран
+                             статистики: уровень, столбцы, клетки, итоги)
       Http/Middleware/       DevGateway — шлюз разработки
       Infrastructure/Database/  Connection — PDO; SqlLog — счётчик запросов (текст и время),
                              TimedPdo и TimedStatement — то же соединение с секундомером (§16);
@@ -37,7 +38,8 @@
                              минуты, баллы, рубли, часы, миллисекунды подвала)
       Support/Date/          DateText — "это дата?" одним правилом для периода и для дня
       Support/Router/        Router.php, RouteMatch.php
-      Support/Config/        Config.php
+      Support/Config/        Config.php — значения из файлов; Settings.php — настройки-правила:
+                             значение из базы, умолчание из config.php, проверка границ (§16)
       Support/Session/       Session.php
       Support/Security/      Csrf.php
       Application/  (дальше) сценарии
@@ -47,14 +49,17 @@
                              месяцев и дней недели
       Domain/Sum/            PeriodRange — период из адреса и подстановки; PointsColor — цвет по
                              числу баллов; PointsDiagram — геометрия картинки
+      Domain/Statistics/     StatsBlocks — нарезка столбцов на блоки и частичные итоги;
+                             StatsCell — цвет клетки и фиолетовая пометка «не работал»
     views/
       .htaccess              прямой доступ закрыт
       layout.php             каркас страницы: меню, подвал, показ запросов (§16)
       health.php  tests.php
       day/                   экран дня: show.php (день), calendar.php (месяц)
       sum/                   экран суммы: show.php (таблица, дни и часы, слова), diagram.php (картинка)
+      statistics/            экран статистики: show.php (блоки столбцов, клетки, итоги)
       errors/  gateway/
-      (дальше) statistics/  corrections/  history/  settings/
+      (дальше) corrections/  history/  settings/
     tests/
       .htaccess              прямой доступ к tests/ закрыт
       Checks/                случаи: PointsChecks (формула и согласие PHP↔SQL),
@@ -64,6 +69,8 @@
                              DayScreenChecks (экран дня: строки таблицы, календарь, разметка),
                              SumScreenChecks (сумма за период: период в адресе, цвет, диаграмма,
                              вид, что напечатано, разметка, тот же экран на копии),
+                             StatisticsChecks и StatisticsChecks_Helpers (экран статистики: уровень
+                             из адреса, блоки и частичные итоги, клетки, разметка),
                              SqlLogChecks (подвал: выключатели, счёт, разметка, соединение)
       Support/               CheckRunner — прогон без зависимостей
       run.php                консольный прогон (CLI PHP по SSH)
