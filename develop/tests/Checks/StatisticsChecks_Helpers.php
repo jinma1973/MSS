@@ -384,7 +384,7 @@ trait StatisticsChecks_Helpers
         $list = $blocks;
 
         return array_map(
-            static fn (array $b): string => ($b['partial'] ?? true) ? 'частичный итог' : 'итого',
+            static fn (array $b): string => $b['partial'] ? 'частичный итог' : 'итого',
             $list
         );
     }

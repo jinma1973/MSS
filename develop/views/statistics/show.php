@@ -51,10 +51,7 @@
 <tr class="head">
 <?php if ($ci === 0): ?>
 <td colspan="2" class="navigation">
-<?php if ($corner['before'] !== ''): ?><?= e($corner['before']) ?>&nbsp;<?php endif; ?>
-<?php if ($corner['arrows']): ?><a href="<?= e($corner['prev']) ?>">&lt;&lt;</a>&nbsp;<?php endif; ?>
-<?= e($corner['middle']) ?>
-<?php if ($corner['arrows']): ?>&nbsp;<a href="<?= e($corner['next']) ?>">&gt;&gt;</a><?php endif; ?>
+<?php if ($corner['before'] !== ''): ?><?= e($corner['before']) ?>&nbsp;<?php endif; ?><?php if ($corner['arrows']): ?><a href="<?= e($corner['prev']) ?>">&lt;&lt;</a>&nbsp;<?php endif; ?><?= e($corner['middle']) ?><?php if ($corner['arrows']): ?>&nbsp;<a href="<?= e($corner['next']) ?>">&gt;&gt;</a><?php endif; ?>
 </td>
 <?php else: ?>
 <td colspan="2">Фамилия&nbsp;Имя</td>
@@ -73,8 +70,8 @@
 <?php foreach ($rows as $row): ?>
 <?php $b = $row['blocks'][$ci]; ?>
 <tr>
-<td><?= e($row['Фамилия']) ?></td>
-<td title="<?= e($row['Фамилия']) ?> <?= e($row['Имя']) ?>"><?= e($row['Имя']) ?></td>
+<td title="<?= e($row['Фамилия']) ?> <?= e($row['Имя']) ?>"><?= e($row['Фамилия']) ?></td>
+<td><?= e($row['Имя']) ?></td>
 <?php foreach ($b['cells'] as $cell): ?>
 <?php if ($cell['purple']): ?>
 <td class="points_ill"><?= e($cell['text']) ?></td>
@@ -92,7 +89,7 @@
 <?php endif; ?>
 <?php if ($showCorrection): ?>
 <?php if ($b['correction'] !== null): ?>
-<td class="points" style="background-color: #<?= e($b['correctionColor']) ?>"><?= e($b['correction']) ?></td>
+<td class="points"><?= e($b['correction']) ?></td>
 <?php else: ?>
 <td class="points"></td>
 <?php endif; ?>

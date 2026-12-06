@@ -405,13 +405,23 @@ final class StatisticsChecks
 
         $problems = [];
 
+        // Нарастающие суммы считаются по РЕАЛЬНЫМ границам блоков, а не по COLUMNS:
+        // при 16 столбцах и пределе 5 блоков будет 4 по 4, а не 5.
+        $blockEnds = [];
+        $count = 0;
+
+        foreach ($many['columns'] as $blk) {
+            $count += count($blk['columns']);
+            $blockEnds[] = $count - 1;
+        }
+
         foreach ($summary['rows'] ?? [] as $person => $row) {
             if ($row['total'] !== self::pointsText(self::sampleSum($person, 0, count($month) - 1))) {
                 $problems[] = $row['Фамилия'] . ': итог в сводной таблице — «' . $row['total'] . '»';
             }
 
             foreach ($row['cells'] as $block => $shown) {
-                $partial = self::sampleSum($person, 0, ($block + 1) * self::COLUMNS - 1);
+                $partial = self::sampleSum($person, 0, $blockEnds[$block]);
 
                 if ($shown['text'] !== self::pointsText($partial)) {
                     $problems[] = $row['Фамилия'] . ': частичный итог ' . ($block + 1) . ' в сводной таблице — «'

@@ -51,7 +51,7 @@ final class StatsCell
 
         return [
             'purple' => $purple,
-            'color' => $purple ? '' : PointsColor::of($points, $limit),
+            'color' => $purple || $compare ? '' : PointsColor::of($points, $limit),
         ];
     }
 
