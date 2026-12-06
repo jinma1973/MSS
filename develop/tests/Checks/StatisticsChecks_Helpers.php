@@ -1,0 +1,477 @@
+<?php
+declare(strict_types=1);
+
+namespace App\Tests\Checks;
+
+use App\Domain\Statistics\StatsBlocks;
+use App\Domain\Sum\PointsColor;
+use App\Http\Controller\StatsController;
+use App\Support\View\Format;
+use App\Support\View\View;
+use DateTimeImmutable;
+
+/**
+ * Генераторы данных, построители экрана и помощники чтения для StatisticsChecks.
+ *
+ * Вынесены в trait, потому что полный файл проверки превышает предел инструмента записи.
+ * Все методы, вызываемые из StatisticsChecks (и только они) — здесь.
+ *
+ * Главное правило: self::screen() вызывает НАСТОЯЩИЙ StatsController::screenData(),
+ * и все помощники чтения работают с его выходным форматом. Никакого второго формата.
+ */
+trait StatisticsChecks_Helpers
+{
+    // ─── Данные выдуманных случаев ───────────────────────────────────────────────────────────
+
+    /**
+     * Столбцы первого уровня: подряд идущие дни месяца от заданной даты.
+     *
+     * @return list<array{key: string, start: string, end: string, label: string}>
+     */
+    private static function days(int $count, string $first = '2026-10-01'): array
+    {
+        $start = new DateTimeImmutable($first);
+        $periods = [];
+
+        for ($index = 0; $index < $count; $index++) {
+            $date = $start->modify('+' . $index . ' day')->format('Y-m-d');
+            $periods[] = [
+                'key' => $date,
+                'start' => $date,
+                'end' => $date,
+                'label' => (string) (int) substr($date, 8, 2),
+            ];
+        }
+
+        return $periods;
+    }
+
+    /**
+     * Столбцы второго уровня: месяцы одного года первыми числами.
+     *
+     * @return list<array{key: string, start: string, end: string, label: string}>
+     */
+    private static function months(int $count, int $year = 2026): array
+    {
+        $periods = [];
+
+        for ($month = 1; $month <= $count; $month++) {
+            $start = sprintf('%04d-%02d-01', $year, $month);
+            $day = new DateTimeImmutable($start);
+            $periods[] = [
+                'key' => $start,
+                'start' => $start,
+                'end' => $day->format('Y-m-t'),
+                'label' => self::MONTH_LABELS[$month],
+            ];
+        }
+
+        return $periods;
+    }
+
+    /**
+     * Столбцы третьего уровня: годы учётного периода первыми январями.
+     *
+     * @return list<array{key: string, start: string, end: string, label: string}>
+     */
+    private static function years(int $count, int $firstYear = 2019): array
+    {
+        $periods = [];
+
+        for ($index = 0; $index < $count; $index++) {
+            $year = $firstYear + $index;
+            $start = $year . '-01-01';
+            $periods[] = [
+                'key' => $start,
+                'start' => $start,
+                'end' => $year . '-12-31',
+                'label' => (string) $year,
+            ];
+        }
+
+        return $periods;
+    }
+
+    /**
+     * Строки музыкантов на выдуманных столбцах: трое, у каждого свой нрав.
+     *
+     * @param list<array{key: string, start: string, end: string, label: string}> $periods
+     *
+     * @return list<array{Фамилия: string, Имя: string, Баллы: array<string, float>,
+     *                    РабочихСтрок: array<string, int>, Корректировка: float}>
+     */
+    private static function people(array $periods, float $correction = 0.0): array
+    {
+        $who = [
+            ['Фамилия' => 'Иванов', 'Имя' => 'Пётр'],
+            ['Фамилия' => 'Петров', 'Имя' => 'Илья'],
+            ['Фамилия' => 'Сидоров', 'Имя' => 'Анна'],
+        ];
+
+        $rows = [];
+
+        foreach ($who as $person => $name) {
+            $points = [];
+            $working = [];
+
+            foreach ($periods as $index => $period) {
+                $key = (string) $period['key'];
+                $points[$key] = self::samplePoints($person, $index);
+                $working[$key] = self::sampleWorking($person, $index);
+            }
+
+            $rows[] = [
+                'Фамилия' => $name['Фамилия'],
+                'Имя' => $name['Имя'],
+                'Баллы' => $points,
+                'РабочихСтрок' => $working,
+                'Корректировка' => $person === 0 ? $correction : 0.0,
+            ];
+        }
+
+        return $rows;
+    }
+
+    /** Баллы выдуманной клетки: кратные восьмой — binary-safe. */
+    private static function samplePoints(int $person, int $period): float
+    {
+        return ($person + 1) * ($period + 1) / 8;
+    }
+
+    /** Работал ли человек в этом столбце. Иванов — всегда, Петров — никогда, Сидоров — через день. */
+    private static function sampleWorking(int $person, int $period): int
+    {
+        return match ($person) {
+            0 => 1,
+            1 => 0,
+            default => $period % 2 === 0 ? 1 : 0,
+        };
+    }
+
+    /** Сумма баллов от столбца $from до $to включительно. */
+    private static function sampleSum(int $person, int $from, int $to): float
+    {
+        $sum = 0.0;
+
+        for ($period = $from; $period <= $to; $period++) {
+            $sum += self::samplePoints($person, $period);
+        }
+
+        return $sum;
+    }
+
+    // ─── Построение матрицы и экрана ─────────────────────────────────────────────────────────
+
+    /**
+     * Матрица в том виде, в каком её отдаёт StatsRepository::matrix().
+     *
+     * @param list<array{key, start, end, label}> $periods
+     * @param list<array{Фамилия, Имя, Баллы, РабочихСтрок, Корректировка}> $people
+     *
+     * @return array{level: int, periods: list<array{key, start, end, label}>,
+     *               rows: list<array{Фамилия, Имя, Баллы, РабочихСтрок, Корректировка}>,
+     *               from: string, to: string, correctionDays: int}
+     */
+    private static function matrix(int $level, array $periods, array $people, int $correctionDays = 0): array
+    {
+        return [
+            'level' => $level,
+            'periods' => $periods,
+            'rows' => $people,
+            'from' => $periods === [] ? '' : (string) $periods[0]['start'],
+            'to' => $periods === [] ? '' : (string) $periods[count($periods) - 1]['end'],
+            'correctionDays' => $correctionDays,
+        ];
+    }
+
+    /**
+     * Экран статистики — честный вызов StatsController::screenData().
+     *
+     * Для выдуманных случаев используются значения по умолчанию (COLUMNS=5, пределы шкалы
+     * дней=6 и месяцев=16, границы учёта из константы BOUNDS). Для базы — параметры
+     * передаются из database().
+     *
+     * @param array $matrix  результат matrix() или StatsRepository::matrix()
+     *
+     * @return array<string, mixed>
+     */
+    private static function screen(
+        array $matrix,
+        string $date,
+        int $columns = 5,
+        ?array $group = null,
+        ?array $bounds = null,
+        int $daysLimit = 6,
+        int $monthsYearsLimit = 16
+    ): array {
+        $group = $group ?? [
+            'Инструмент' => 'test_group',
+            'Instrument' => 'test_group',
+            'Ирм' => 'Икс',
+            'НормаОплаты' => null,
+        ];
+        $bounds = $bounds ?? self::BOUNDS;
+
+        return StatsController::screenData(
+            $group,
+            $date,
+            $matrix,
+            $bounds,
+            $columns,
+            $daysLimit,
+            $monthsYearsLimit
+        );
+    }
+
+    // ─── Помощники для чтения ответа экрана ──────────────────────────────────────────────────
+
+    /**
+     * Подписи столбцов одного блока.
+     *
+     * @return list<string>
+     */
+    private static function labelsOf(array $data, int $block): array
+    {
+        $labels = [];
+
+        foreach (($data['columns'][$block]['columns'] ?? []) as $col) {
+            $labels[] = (string) $col['label'];
+        }
+
+        return $labels;
+    }
+
+    /**
+     * Все подписи столбцов подряд — для сравнения с ожидаемыми именами месяцев.
+     *
+     * @return list<string>
+     */
+    private static function allLabelsOf(array $data): array
+    {
+        $labels = [];
+
+        foreach ($data['columns'] as $block) {
+            foreach ($block['columns'] as $col) {
+                $labels[] = (string) $col['label'];
+            }
+        }
+
+        return $labels;
+    }
+
+    /**
+     * Блоки столбцов — «headers» в терминах v2.
+     *
+     * @return list<array{columns: list<array{label: string, href: string}>, padding: int, sumLabel: string}>
+     */
+    private static function headersOf(array $data): array
+    {
+        return $data['columns'];
+    }
+
+    /**
+     * Строки таблицы.
+     *
+     * @return list<array{Фамилия: string, Имя: string, total: string, totalColor: string,
+     *                    blocks: list<array{cells: list<array{text: string, purple: bool, color: string}>,
+     *                                       partialTotal: string, partialColor: string,
+     *                                       correction: string|null}>}>
+     */
+    private static function rowsOf(array $data): array
+    {
+        return $data['rows'];
+    }
+
+    /**
+     * Сводная таблица — null, когда блоков меньше двух.
+     *
+     * @return array{columns: list<string>, rows: list<array{Фамилия, Имя, cells, total, totalColor}>}|null
+     */
+    private static function summaryOf(array $data): ?array
+    {
+        return $data['summary'] ?? null;
+    }
+
+    /** Угол шапки: год, месяц, стрелки. */
+    private static function cornerOf(array $data): array
+    {
+        return $data['corner'];
+    }
+
+    /** Дорога наверх: ссылка и текст — или null на третьем уровне. */
+    private static function higherOf(array $data): ?array
+    {
+        return $data['higherLink'] ?? null;
+    }
+
+    // ─── Помощники для StatsBlocks::split() ──────────────────────────────────────────────────
+
+    /**
+     * Ширины блоков: сколько столбцов в каждом.
+     *
+     * @param list<array{columns: list<array>, range: string, partial: bool, padding: int}> $blocks
+     *
+     * @return list<int>
+     */
+    private static function widthsOf(array $blocks): array
+    {
+        return array_map(static fn (array $b): int => count($b['columns']), $blocks);
+    }
+
+    /**
+     * Пустое место в каждом блоке: сколько клеток добить до ширины самого широкого.
+     *
+     * @param list<array{columns: list<array>, range: string, partial: bool, padding: int}> $blocks
+     *
+     * @return list<int>
+     */
+    private static function paddingsOf(array $blocks): array
+    {
+        return array_map(static fn (array $b): int => $b['padding'], $blocks);
+    }
+
+    /**
+     * Слова в конце каждого блока: «частичный итог» или «итого».
+     *
+     * Работает и с сырым результатом StatsBlocks::split(), и с экраном (data['columns']).
+     *
+     * @param array|list<array{partial: bool}> $blocks
+     *
+     * @return list<string>
+     */
+    private static function sumLabelsOf(array $blocks): array
+    {
+        // Если передан экран — берём его columns.
+        $list = isset($blocks['columns']) && !isset($blocks[0])
+            ? $blocks['columns']
+            : $blocks;
+
+        return array_map(
+            static fn (array $b): string => ($b['partial'] ?? true) ? 'частичный итог' : 'итого',
+            $list
+        );
+    }
+
+    /**
+     * Подписи блоков для сводной таблицы: «1—5», «янв—авг».
+     *
+     * @param list<array{range: string}> $blocks
+     *
+     * @return list<string>
+     */
+    private static function rangesOf(array $blocks): array
+    {
+        return array_map(static fn (array $b): string => $b['range'], $blocks);
+    }
+
+    // ─── Ссылки ─────────────────────────────────────────────────────────────────────────────
+
+    /** Ссылка на день из столбца статистики. */
+    private static function columnHref(array $data, int $block, int $cell): string
+    {
+        return (string) ($data['columns'][$block]['columns'][$cell]['href'] ?? '');
+    }
+
+    /** Адрес статистики на заданный день и уровень (только для выдуманных данных — группа test_group). */
+    private static function levelHref(string $date, int $level): string
+    {
+        return '/statistics/test_group/' . $date . '?level=' . $level;
+    }
+
+    /** Ширина разделителя между блоками: из ответа экрана. */
+    private static function separatorWidth(array $data): int
+    {
+        return (int) ($data['separatorWidth'] ?? 0);
+    }
+
+    /** Даты столбцов экрана — ключи периодов. */
+    private static function shownDates(array $data): array
+    {
+        $dates = [];
+
+        foreach ($data['columns'] as $block) {
+            foreach ($block['columns'] as $col) {
+                // В столбце экрана ключ не хранится; берём из href (там дата в конце).
+                $href = (string) ($col['href'] ?? '');
+                $parts = explode('/', $href);
+                $last = end($parts);
+
+                if ($last !== false && preg_match('/^\d{4}-\d{2}-\d{2}$/', $last)) {
+                    $dates[] = $last;
+                }
+            }
+        }
+
+        return $dates;
+    }
+
+    /** Короткие имена месяцев для списка дат. */
+    private static function monthLabelsOf(array $dates): array
+    {
+        $labels = [];
+
+        foreach ($dates as $d) {
+            $m = (int) substr($d, 5, 2);
+            $labels[] = self::MONTH_LABELS[$m] ?? (string) $m;
+        }
+
+        return $labels;
+    }
+
+    // ─── Числа и цвета ──────────────────────────────────────────────────────────────────────
+
+    /** Подпись баллов: три знака после запятой, запятая. */
+    private static function pointsText(float $value): string
+    {
+        return Format::points($value);
+    }
+
+    /** Цвет клетки: PointsColor::of возвращает без '#', и здесь тоже без '#'. */
+    private static function colour(float $points, float $limit): string
+    {
+        return PointsColor::of($points, $limit);
+    }
+
+    /** Сколько фиолетовых клеток на выдуманных данных (10 столбцов, 3 человека). */
+    private static function purpleCount(): int
+    {
+        // Петров — всегда фиолетовый: 10. Сидоров — через день: 5. Иванов: 0. Итого 15.
+        return 15;
+    }
+
+    /** Ожидаемая клетка: текст, пометка, цвет. */
+    private static function cell(bool $purple, float $points, float $limit, bool $compare = false): array
+    {
+        return [
+            'text' => self::pointsText($points),
+            'purple' => $purple,
+            'color' => $purple || $compare ? '' : self::colour($points, $limit),
+        ];
+    }
+
+    /** Адрес страницы — как url() из helpers.php. */
+    private static function url(string $path): string
+    {
+        return $path;
+    }
+
+    // ─── Разметка ────────────────────────────────────────────────────────────────────────────
+
+    /** Рендерит шаблон так же, как StatsController::show. */
+    private static function render(array $data): string
+    {
+        static $view = null;
+
+        if ($view === null) {
+            $view = new View();
+        }
+
+        return $view->render('statistics/show', $data);
+    }
+
+    /** Убирает из разметки пробелы между тегами. */
+    private static function flatten(string $html): string
+    {
+        return (string) preg_replace('/>\s+</', '><', trim($html));
+    }
+}

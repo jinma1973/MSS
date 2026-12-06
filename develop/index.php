@@ -10,6 +10,7 @@ declare(strict_types=1);
 
 use App\Http\Controller\DayController;
 use App\Http\Controller\HealthController;
+use App\Http\Controller\StatsController;
 use App\Http\Controller\SumController;
 use App\Http\Controller\TestsController;
 use App\Http\Middleware\DevGateway;
@@ -136,6 +137,12 @@ $router->get('/day/{group}/{date}', [$day, 'show']);
 // разбирает SumController — тогда непонятая дата даёт слова на экране, а не ответ без экрана.
 $sum = new SumController($config, $view, $sqlLog);
 $router->get('/sum/{group}', [$sum, 'show']);
+
+// Экран статистики (architecture.md §7). Дата в адресе обязательна: статистика показывает
+// период, в который попадает эта дата, а месяц и год по ней считает StatsController. Уровень
+// показа идёт значением адреса (?level=1|2|3) и по умолчанию первый, как в v2.
+$stats = new StatsController($config, $view, $sqlLog);
+$router->get('/statistics/{group}/{date}', [$stats, 'show']);
 
 $router->get('/_ping', static function (): string {
     header('Content-Type: text/plain; charset=utf-8');

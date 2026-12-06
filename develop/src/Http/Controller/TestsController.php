@@ -17,6 +17,7 @@ use App\Tests\Checks\PointsChecks;
 use App\Tests\Checks\SettingsChecks;
 use App\Tests\Checks\SqlLogChecks;
 use App\Tests\Checks\StatsChecks;
+use App\Tests\Checks\StatisticsChecks;
 use App\Tests\Checks\SumScreenChecks;
 use App\Tests\Support\CheckRunner;
 use Throwable;
@@ -78,6 +79,7 @@ final class TestsController
         SettingsChecks::run($runner, $pdo, $this->config);
         DayScreenChecks::run($runner, $pdo, $this->config);
         SumScreenChecks::run($runner, $pdo);
+        StatisticsChecks::run($runner, $pdo);
         // Счётчик запросов — последним: он проверяет и каркас, и само соединение, то есть то,
         // на чём стоят все предыдущие проверки.
         SqlLogChecks::run($runner, $pdo, $db);

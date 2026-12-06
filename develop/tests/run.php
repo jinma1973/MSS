@@ -27,6 +27,7 @@ use App\Tests\Checks\PointsChecks;
 use App\Tests\Checks\SettingsChecks;
 use App\Tests\Checks\SqlLogChecks;
 use App\Tests\Checks\StatsChecks;
+use App\Tests\Checks\StatisticsChecks;
 use App\Tests\Checks\SumScreenChecks;
 use App\Tests\Support\CheckRunner;
 
@@ -139,6 +140,7 @@ StatsChecks::run($runner, $pdo);
 SettingsChecks::run($runner, $pdo, $config);
 DayScreenChecks::run($runner, $pdo, $config);
 SumScreenChecks::run($runner, $pdo);
+StatisticsChecks::run($runner, $pdo);
 
 // Счётчик запросов — последним: он проверяет и каркас страницы, и само соединение, то есть то,
 // на чём стоят все предыдущие проверки. Соединение он открывает своё и с теми же параметрами,

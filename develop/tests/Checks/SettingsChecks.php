@@ -41,6 +41,15 @@ final class SettingsChecks
     /** Первый день недели по умолчанию: 1 — понедельник, как в заголовке календаря v2. */
     private const DEFAULT_WEEK_FIRST_DAY = 1;
 
+    /** Столбцов в таблице по умолчанию: v2 classStatisticsTable.php, $maximum_columns = 8. */
+    private const DEFAULT_COLUMNS_PER_TABLE = 8;
+
+    /** Предел цветовой шкалы для дней (§16, решение 45): в v2 был 6. */
+    private const DEFAULT_COLOR_LIMIT_DAYS = 6;
+
+    /** Предел цветовой шкалы для месяцев и годов: в v2 был 16. */
+    private const DEFAULT_COLOR_LIMIT_MONTHS_YEARS = 16;
+
     public static function run(CheckRunner $runner, ?PDO $pdo, Config $config): void
     {
         $runner->group('Настройки: умолчания и границы');
@@ -71,6 +80,21 @@ final class SettingsChecks
             self::DEFAULT_WEEK_FIRST_DAY,
             $settings->int('calendar.week_first_day'),
             'умолчание первого дня недели — понедельник (config.php)'
+        );
+        $runner->assertSame(
+            self::DEFAULT_COLUMNS_PER_TABLE,
+            $settings->int('statistics.columns_per_table'),
+            'умолчание числа столбцов в блоке — 8 (config.php)'
+        );
+        $runner->assertSame(
+            self::DEFAULT_COLOR_LIMIT_DAYS,
+            $settings->int('statistics.color_limit_days'),
+            'умолчание предела шкалы для дней — 6 (config.php)'
+        );
+        $runner->assertSame(
+            self::DEFAULT_COLOR_LIMIT_MONTHS_YEARS,
+            $settings->int('statistics.color_limit_months_years'),
+            'умолчание предела шкалы для месяцев и годов — 16 (config.php)'
         );
 
         foreach (Settings::keys() as $key) {
@@ -130,6 +154,48 @@ final class SettingsChecks
             InvalidArgumentException::class,
             static fn () => Settings::check('calendar.нет-такой', '1'),
             'неизвестный ключ — ошибка кода, а не пользователя'
+        );
+
+        // Статистика: столбцов в таблице — от 1 до 31.
+        $runner->assertNull(
+            Settings::check('statistics.columns_per_table', '1'),
+            'один столбец в таблице допустим'
+        );
+        $runner->assertNull(
+            Settings::check('statistics.columns_per_table', '31'),
+            '31 столбец допустим: больше в одном месяце не бывает'
+        );
+        $runner->assertTrue(
+            Settings::check('statistics.columns_per_table', '0') !== null,
+            'ноль столбцов отклоняется'
+        );
+        $runner->assertTrue(
+            Settings::check('statistics.columns_per_table', '32') !== null,
+            '32 столбца в таблице отклоняются: больше 31 в календарном месяце не помещается'
+        );
+
+        // Статистика: предел шкалы для дней — от 1 до 100.
+        $runner->assertNull(
+            Settings::check('statistics.color_limit_days', '1'),
+            'предел шкалы дней 1 допустим'
+        );
+        $runner->assertTrue(
+            Settings::check('statistics.color_limit_days', '0') !== null,
+            'нулевой предел шкалы дней отклоняется: деление на ноль'
+        );
+        $runner->assertTrue(
+            Settings::check('statistics.color_limit_days', '101') !== null,
+            'предел 101 за день отклоняется: больше ста баллов в день не набирается'
+        );
+
+        // Статистика: предел шкалы для месяцев и годов — от 1 до 1000.
+        $runner->assertNull(
+            Settings::check('statistics.color_limit_months_years', '1'),
+            'предел шкалы месяцев 1 допустим'
+        );
+        $runner->assertTrue(
+            Settings::check('statistics.color_limit_months_years', '1001') !== null,
+            'предел 1001 за месяц/год отклоняется: больше тысячи баллов не набирается'
         );
     }
 
