@@ -363,13 +363,14 @@ trait StatisticsChecks_Helpers
      *
      * Работает и с сырым результатом StatsBlocks::split(), и с экраном (data['columns']).
      *
-     * @param array<string, mixed> $blocks
+     * @param list<array{'columns': list<array>, 'partial': bool}>|array<string, mixed> $blocks
      *
      * @return list<string>
      */
     private static function sumLabelsOf(array $blocks): array
     {
         // Если передан экран — берём его columns.
+        /** @var list<array{'columns': list<array>, 'partial': bool}> $list */
         $list = isset($blocks['columns']) && !isset($blocks[0])
             ? $blocks['columns']
             : $blocks;
@@ -502,7 +503,7 @@ trait StatisticsChecks_Helpers
             $view = new View(dirname(__DIR__, 2) . '/views', 'layout.php', []);
         }
 
-        return $view->renderPartial('statistics/show', $data);
+        return $view->renderPartial('statistics/show.php', $data);
     }
 
     /** Убирает из разметки пробелы между тегами. */
