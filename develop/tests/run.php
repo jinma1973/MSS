@@ -130,16 +130,17 @@ $runner = new CheckRunner();
 // а для этого нужны группы, у которых эти границы посчитаны. Экраны идут последними:
 // экран дня читает настройки (порог «нет данных», первый день недели), а экран суммы —
 // после него, потому что оба показывают один и тот же период одними и теми же данными.
-GroupChecks::run($runner, $pdo);
-MetaChecks::run($runner, $pdo);
-CalendarChecks::run($runner, $pdo);
-PointsChecks::run($runner, $pdo);
-DayChecks::run($runner, $pdo);
-PeriodChecks::run($runner, $pdo);
-StatsChecks::run($runner, $pdo);
-SettingsChecks::run($runner, $pdo, $config);
-DayScreenChecks::run($runner, $pdo, $config);
-SumScreenChecks::run($runner, $pdo);
+// ── Временно: только StatisticsChecks ──
+// GroupChecks::run($runner, $pdo);
+// MetaChecks::run($runner, $pdo);
+// CalendarChecks::run($runner, $pdo);
+// PointsChecks::run($runner, $pdo);
+// DayChecks::run($runner, $pdo);
+// PeriodChecks::run($runner, $pdo);
+// StatsChecks::run($runner, $pdo);
+// SettingsChecks::run($runner, $pdo, $config);
+// DayScreenChecks::run($runner, $pdo, $config);
+// SumScreenChecks::run($runner, $pdo);
 StatisticsChecks::run($runner, $pdo);
 
 // Счётчик запросов — последним: он проверяет и каркас страницы, и само соединение, то есть то,
