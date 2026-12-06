@@ -48,14 +48,7 @@
 <?php if ($ci > 0): ?>
 <tr class="white"><td colspan="<?= (int) $separatorWidth ?>">&nbsp;</td></tr>
 <?php endif; ?>
-<tr class="head">
-<?php if ($ci === 0): ?>
-<td colspan="2" class="navigation">
-<?php if ($corner['before'] !== ''): ?><?= e($corner['before']) ?>&nbsp;<?php endif; ?><?php if ($corner['arrows']): ?><a href="<?= e($corner['prev']) ?>">&lt;&lt;</a>&nbsp;<?php endif; ?><?= e($corner['middle']) ?><?php if ($corner['arrows']): ?>&nbsp;<a href="<?= e($corner['next']) ?>">&gt;&gt;</a><?php endif; ?>
-</td>
-<?php else: ?>
-<td colspan="2">Фамилия&nbsp;Имя</td>
-<?php endif; ?>
+<tr class="head"><?php if ($ci === 0): ?><td colspan="2" class="navigation"><?php if ($corner['before'] !== ''): ?><?= e($corner['before']) ?>&nbsp;<?php endif; ?><?php if ($corner['arrows']): ?><a href="<?= e($corner['prev']) ?>">&lt;&lt;</a>&nbsp;<?php endif; ?><?= e($corner['middle']) ?><?php if ($corner['arrows']): ?>&nbsp;<a href="<?= e($corner['next']) ?>">&gt;&gt;</a><?php endif; ?></td><?php else: ?><td colspan="2">Фамилия&nbsp;Имя</td><?php endif; ?>
 <?php foreach ($block['columns'] as $col): ?>
 <td><a href="<?= e($col['href']) ?>"><?= e($col['label']) ?></a></td>
 <?php endforeach; ?>
@@ -69,8 +62,8 @@
 </tr>
 <?php foreach ($rows as $row): ?>
 <?php $b = $row['blocks'][$ci]; ?>
-<tr>
-<td title="<?= e($row['Фамилия']) ?> <?= e($row['Имя']) ?>"><?= e($row['Фамилия']) ?></td>
+<tr title="<?= e($row['Фамилия']) ?> <?= e($row['Имя']) ?>">
+<td><?= e($row['Фамилия']) ?></td>
 <td><?= e($row['Имя']) ?></td>
 <?php foreach ($b['cells'] as $cell): ?>
 <?php if ($cell['purple']): ?>

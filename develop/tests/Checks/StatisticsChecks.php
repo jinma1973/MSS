@@ -576,7 +576,7 @@ final class StatisticsChecks
         $runner->assertTrue(
             str_contains(
                 $html,
-                '<tr class="head"> <td colspan="2" class="navigation">2026 г.&nbsp;<a href="'
+                '<tr class="head"><td colspan="2" class="navigation">2026 г.&nbsp;<a href="'
                 . self::levelHref('2026-09-01', 1) . '">&lt;&lt;</a>&nbsp;октябрь&nbsp;<a href="'
                 . self::levelHref('2026-11-01', 1) . '">&gt;&gt;</a></td>'
             ),
