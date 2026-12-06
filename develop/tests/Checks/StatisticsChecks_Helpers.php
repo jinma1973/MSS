@@ -26,7 +26,7 @@ trait StatisticsChecks_Helpers
     /**
      * Столбцы первого уровня: подряд идущие дни месяца от заданной даты.
      *
-     * @return list<array{key: string, start: string, end: string, label: string}>
+     * @return list<array{'key': string, 'start': string, 'end': string, 'label': string}>
      */
     private static function days(int $count, string $first = '2026-10-01'): array
     {
@@ -49,7 +49,7 @@ trait StatisticsChecks_Helpers
     /**
      * Столбцы второго уровня: месяцы одного года первыми числами.
      *
-     * @return list<array{key: string, start: string, end: string, label: string}>
+     * @return list<array{'key': string, 'start': string, 'end': string, 'label': string}>
      */
     private static function months(int $count, int $year = 2026): array
     {
@@ -72,7 +72,7 @@ trait StatisticsChecks_Helpers
     /**
      * Столбцы третьего уровня: годы учётного периода первыми январями.
      *
-     * @return list<array{key: string, start: string, end: string, label: string}>
+     * @return list<array{'key': string, 'start': string, 'end': string, 'label': string}>
      */
     private static function years(int $count, int $firstYear = 2019): array
     {
@@ -95,10 +95,10 @@ trait StatisticsChecks_Helpers
     /**
      * Строки музыкантов на выдуманных столбцах: трое, у каждого свой нрав.
      *
-     * @param list<array{key: string, start: string, end: string, label: string}> $periods
+     * @param list<array{'key': string, 'start': string, 'end': string, 'label': string}> $periods
      *
-     * @return list<array{Фамилия: string, Имя: string, Баллы: array<string, float>,
-     *                    РабочихСтрок: array<string, int>, Корректировка: float}>
+     * @return list<array{'Фамилия': string, 'Имя': string, 'Баллы': array<string, float>,
+     *                    'РабочихСтрок': array<string, int>, 'Корректировка': float}>
      */
     private static function people(array $periods, float $correction = 0.0): array
     {
@@ -165,12 +165,15 @@ trait StatisticsChecks_Helpers
     /**
      * Матрица в том виде, в каком её отдаёт StatsRepository::matrix().
      *
-     * @param list<array{key, start, end, label}> $periods
-     * @param list<array{Фамилия, Имя, Баллы, РабочихСтрок, Корректировка}> $people
+     * @param list<array{'key': string, 'start': string, 'end': string, 'label': string}> $periods
+     * @param list<array{'Фамилия': string, 'Имя': string, 'Баллы': array<string, float>,
+     *                   'РабочихСтрок': array<string, int>, 'Корректировка': float}> $people
      *
-     * @return array{level: int, periods: list<array{key, start, end, label}>,
-     *               rows: list<array{Фамилия, Имя, Баллы, РабочихСтрок, Корректировка}>,
-     *               from: string, to: string, correctionDays: int}
+     * @return array{'level': int,
+     *               'periods': list<array{'key': string, 'start': string, 'end': string, 'label': string}>,
+     *               'rows': list<array{'Фамилия': string, 'Имя': string, 'Баллы': array<string, float>,
+     *                                  'РабочихСтрок': array<string, int>, 'Корректировка': float}>,
+     *               'from': string, 'to': string, 'correctionDays': int}
      */
     private static function matrix(int $level, array $periods, array $people, int $correctionDays = 0): array
     {
@@ -191,7 +194,14 @@ trait StatisticsChecks_Helpers
      * дней=6 и месяцев=16, границы учёта из константы BOUNDS). Для базы — параметры
      * передаются из database().
      *
-     * @param array $matrix  результат matrix() или StatsRepository::matrix()
+     * @param array{'level': int,
+     *              'periods': list<array{'key': string, 'start': string, 'end': string, 'label': string}>,
+     *              'rows': list<array{'Фамилия': string, 'Имя': string, 'Баллы': array<string, float>,
+     *                                 'РабочихСтрок': array<string, int>, 'Корректировка': float}>,
+     *              'from': string, 'to': string, 'correctionDays': int} $matrix
+     * @param array{'Инструмент': string, 'Instrument': string, 'Ирм': string,
+     *              'НормаОплаты': float|null}|null $group
+     * @param array{'ПерваяДата': string|null, 'ПоследняяДата': string|null}|null $bounds
      *
      * @return array<string, mixed>
      */
@@ -228,6 +238,7 @@ trait StatisticsChecks_Helpers
     /**
      * Подписи столбцов одного блока.
      *
+     * @param array<string, mixed> $data
      * @return list<string>
      */
     private static function labelsOf(array $data, int $block): array
@@ -244,6 +255,7 @@ trait StatisticsChecks_Helpers
     /**
      * Все подписи столбцов подряд — для сравнения с ожидаемыми именами месяцев.
      *
+     * @param array<string, mixed> $data
      * @return list<string>
      */
     private static function allLabelsOf(array $data): array
@@ -262,7 +274,8 @@ trait StatisticsChecks_Helpers
     /**
      * Блоки столбцов — «headers» в терминах v2.
      *
-     * @return list<array{columns: list<array{label: string, href: string}>, padding: int, sumLabel: string}>
+     * @param array<string, mixed> $data
+     * @return list<array{'columns': list<array{'label': string, 'href': string}>, 'padding': int, 'sumLabel': string}>
      */
     private static function headersOf(array $data): array
     {
@@ -272,10 +285,11 @@ trait StatisticsChecks_Helpers
     /**
      * Строки таблицы.
      *
-     * @return list<array{Фамилия: string, Имя: string, total: string, totalColor: string,
-     *                    blocks: list<array{cells: list<array{text: string, purple: bool, color: string}>,
-     *                                       partialTotal: string, partialColor: string,
-     *                                       correction: string|null}>}>
+     * @param array<string, mixed> $data
+     * @return list<array{'Фамилия': string, 'Имя': string, 'total': string, 'totalColor': string,
+     *                    'blocks': list<array{'cells': list<array{'text': string, 'purple': bool, 'color': string}>,
+     *                                         'partialTotal': string, 'partialColor': string,
+     *                                         'correction': string|null}>}>
      */
     private static function rowsOf(array $data): array
     {
@@ -285,20 +299,34 @@ trait StatisticsChecks_Helpers
     /**
      * Сводная таблица — null, когда блоков меньше двух.
      *
-     * @return array{columns: list<string>, rows: list<array{Фамилия, Имя, cells, total, totalColor}>}|null
+     * @param array<string, mixed> $data
+     * @return array{'columns': list<string>,
+     *              'rows': list<array{'Фамилия': string, 'Имя': string,
+     *                                 'cells': list<array{'text': string, 'color': string}>,
+     *                                 'total': string, 'totalColor': string}>}|null
      */
     private static function summaryOf(array $data): ?array
     {
         return $data['summary'] ?? null;
     }
 
-    /** Угол шапки: год, месяц, стрелки. */
+    /**
+     * Угол шапки: год, месяц, стрелки.
+     *
+     * @param array<string, mixed> $data
+     * @return array{'before': string, 'middle': string, 'prev': string, 'next': string, 'arrows': bool}
+     */
     private static function cornerOf(array $data): array
     {
         return $data['corner'];
     }
 
-    /** Дорога наверх: ссылка и текст — или null на третьем уровне. */
+    /**
+     * Дорога наверх: ссылка и текст — или null на третьем уровне.
+     *
+     * @param array<string, mixed> $data
+     * @return array{'href': string, 'text': string}|null
+     */
     private static function higherOf(array $data): ?array
     {
         return $data['higherLink'] ?? null;
@@ -309,7 +337,7 @@ trait StatisticsChecks_Helpers
     /**
      * Ширины блоков: сколько столбцов в каждом.
      *
-     * @param list<array{columns: list<array>, range: string, partial: bool, padding: int}> $blocks
+     * @param list<array{'columns': list<array>, 'range': string, 'partial': bool, 'padding': int}> $blocks
      *
      * @return list<int>
      */
@@ -321,7 +349,7 @@ trait StatisticsChecks_Helpers
     /**
      * Пустое место в каждом блоке: сколько клеток добить до ширины самого широкого.
      *
-     * @param list<array{columns: list<array>, range: string, partial: bool, padding: int}> $blocks
+     * @param list<array{'columns': list<array>, 'range': string, 'partial': bool, 'padding': int}> $blocks
      *
      * @return list<int>
      */
@@ -335,7 +363,7 @@ trait StatisticsChecks_Helpers
      *
      * Работает и с сырым результатом StatsBlocks::split(), и с экраном (data['columns']).
      *
-     * @param array|list<array{partial: bool}> $blocks
+     * @param array<string, mixed> $blocks
      *
      * @return list<string>
      */
@@ -355,7 +383,7 @@ trait StatisticsChecks_Helpers
     /**
      * Подписи блоков для сводной таблицы: «1—5», «янв—авг».
      *
-     * @param list<array{range: string}> $blocks
+     * @param list<array{'range': string}> $blocks
      *
      * @return list<string>
      */
@@ -366,7 +394,8 @@ trait StatisticsChecks_Helpers
 
     // ─── Ссылки ─────────────────────────────────────────────────────────────────────────────
 
-    /** Ссылка на день из столбца статистики. */
+    /** Ссылка на день из столбца статистики.
+     * @param array<string, mixed> $data */
     private static function columnHref(array $data, int $block, int $cell): string
     {
         return (string) ($data['columns'][$block]['columns'][$cell]['href'] ?? '');
@@ -378,13 +407,16 @@ trait StatisticsChecks_Helpers
         return '/statistics/test_group/' . $date . '?level=' . $level;
     }
 
-    /** Ширина разделителя между блоками: из ответа экрана. */
+    /** Ширина разделителя между блоками: из ответа экрана.
+     * @param array<string, mixed> $data */
     private static function separatorWidth(array $data): int
     {
         return (int) ($data['separatorWidth'] ?? 0);
     }
 
-    /** Даты столбцов экрана — ключи периодов. */
+    /** Даты столбцов экрана — ключи периодов.
+     * @param array<string, mixed> $data
+     * @return list<string> */
     private static function shownDates(array $data): array
     {
         $dates = [];
@@ -394,9 +426,9 @@ trait StatisticsChecks_Helpers
                 // В столбце экрана ключ не хранится; берём из href (там дата в конце).
                 $href = (string) ($col['href'] ?? '');
                 $parts = explode('/', $href);
-                $last = end($parts);
+                $last = $parts[count($parts) - 1] ?? '';
 
-                if ($last !== false && preg_match('/^\d{4}-\d{2}-\d{2}$/', $last)) {
+                if ($last !== '' && preg_match('/^\d{4}-\d{2}-\d{2}$/', $last)) {
                     $dates[] = $last;
                 }
             }
@@ -405,7 +437,9 @@ trait StatisticsChecks_Helpers
         return $dates;
     }
 
-    /** Короткие имена месяцев для списка дат. */
+    /** Короткие имена месяцев для списка дат.
+     * @param list<string> $dates
+     * @return list<string> */
     private static function monthLabelsOf(array $dates): array
     {
         $labels = [];
@@ -439,7 +473,8 @@ trait StatisticsChecks_Helpers
         return 15;
     }
 
-    /** Ожидаемая клетка: текст, пометка, цвет. */
+    /** Ожидаемая клетка: текст, пометка, цвет.
+     * @return array{'text': string, 'purple': bool, 'color': string} */
     private static function cell(bool $purple, float $points, float $limit, bool $compare = false): array
     {
         return [
@@ -457,16 +492,17 @@ trait StatisticsChecks_Helpers
 
     // ─── Разметка ────────────────────────────────────────────────────────────────────────────
 
-    /** Рендерит шаблон так же, как StatsController::show. */
+    /** Рендерит шаблон в строку, как SumScreenChecks::render.
+     * @param array<string, mixed> $data */
     private static function render(array $data): string
     {
         static $view = null;
 
         if ($view === null) {
-            $view = new View();
+            $view = new View(dirname(__DIR__, 2) . '/views', 'layout.php', []);
         }
 
-        return $view->render('statistics/show', $data);
+        return $view->renderPartial('statistics/show', $data);
     }
 
     /** Убирает из разметки пробелы между тегами. */

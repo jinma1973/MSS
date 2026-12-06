@@ -374,6 +374,8 @@ final class StatsController
 
     /**
      * Заголовок экрана словами v2 (`show_statistics.php`): группа — в «Ирм», период — по уровню.
+     *
+     * @param array{Ирм: string} $group
      */
     private static function title(array $group, string $date, int $level): string
     {
@@ -445,6 +447,7 @@ final class StatsController
      * периодов не будет. На верхнем уровне ссылки нет — в v2 её там тоже не было
      * (`if($level != Period::LEVEL_YEARS)`).
      *
+     * @param array{Instrument: string} $group
      * @return array{href: string, text: string}|null
      */
     private static function higherLink(array $group, string $date, int $level): ?array
