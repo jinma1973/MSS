@@ -278,7 +278,7 @@ final class StatisticsChecks
         $rows = self::rowsOf($data);
 
         $runner->assertSame(3, count($rows), 'строка на каждого музыканта, никто не потерян');
-        $runner->assertSame(null, self::summaryOf($data), 'из двух блоков сводной таблицы нет: она нужна от трёх');
+        $runner->assertSame(['1—5', '6—10'], (self::summaryOf($data) ?? [])['columns'] ?? null, 'из двух блоков сводная таблица есть: два диапазона по блокам');
 
         // Клетки: число баллов с тремя знаками и запятой, пометка — по числу рабочих строк.
         $problems = [];

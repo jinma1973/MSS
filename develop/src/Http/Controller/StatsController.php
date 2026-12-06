@@ -311,6 +311,10 @@ final class StatsController
                 ];
             }
 
+            // Сумма рабочих строк музыканта за все периоды: нужна, чтобы понять,
+            // ставить ли фиолетовую пометку на итого в пустом блоке (месяц без работы).
+            $totalWorking = (int) array_sum($row['РабочихСтрок']);
+
             $rows[] = [
                 'Фамилия' => (string) $row['Фамилия'],
                 'Имя' => (string) $row['Имя'],
@@ -318,6 +322,7 @@ final class StatsController
                 // её не считаем, чтобы две суммы одного и того же не могли разойтись.
                 'total' => Format::points($running),
                 'totalColor' => PointsColor::of($running, $limit),
+                'totalWorking' => $totalWorking,
                 'blocks' => $outBlocks,
             ];
         }
@@ -329,13 +334,11 @@ final class StatsController
      * Сводная таблица «частичных итогов»: по столбцу на блок и «итого».
      *
      * Показывается, только когда блоков больше одного, — иначе она повторяла бы таблицу целиком
-     * (в v2 то же условие: `$few_tables`). В клетке блока стоит сумма именно его столбцов, а не
-     * нарастающая: подпись столбца — это диапазон («3—9»), и нарастающая сумма под ней отвечала бы
-     * не на тот вопрос, который задан подписью (в v2 под диапазоном стояла как раз нарастающая
-     * сумма, и последний столбец повторял итог, — расхождение с v2).
+     * (в v2 то же условие: `$few_tables`). В клетке блока — нарастающая сумма (как в v2):
+     * подпись столбца — диапазон, число под ней — итог от начала строки до конца блока включительно.
      *
      * @param list<array{Фамилия: string, Имя: string, total: string, totalColor: string,
-     *                   blocks: list<array{blockTotal: string, blockColor: string}>}> $rows
+     *                   blocks: list<array{partialTotal: string, partialColor: string}>}> $rows
      * @param list<array{columns: list<array{key: string, start: string, end: string, label: string}>,
      *                   range: string, partial: bool, padding: int}> $blocks
      *
@@ -357,7 +360,7 @@ final class StatsController
             $cells = [];
 
             foreach ($row['blocks'] as $block) {
-                $cells[] = ['text' => $block['blockTotal'], 'color' => $block['blockColor']];
+                $cells[] = ['text' => $block['partialTotal'], 'color' => $block['partialColor']];
             }
 
             $out[] = [

@@ -369,11 +369,19 @@ trait StatisticsChecks_Helpers
      */
     private static function sumLabelsOf(array $blocks): array
     {
-        // Если передан экран — берём его columns.
-        /** @var list<array{'columns': list<array>, 'partial': bool}> $list */
-        $list = isset($blocks['columns']) && !isset($blocks[0])
-            ? $blocks['columns']
-            : $blocks;
+        // Если передан экран — берём его columns и читаем sumLabel.
+        if (isset($blocks['columns']) && !isset($blocks[0])) {
+            /** @var list<array{'sumLabel': string}> $list */
+            $list = $blocks['columns'];
+
+            return array_map(
+                static fn (array $b): string => $b['sumLabel'],
+                $list
+            );
+        }
+
+        /** @var list<array{'partial': bool}> $list */
+        $list = $blocks;
 
         return array_map(
             static fn (array $b): string => ($b['partial'] ?? true) ? 'частичный итог' : 'итого',
@@ -426,7 +434,10 @@ trait StatisticsChecks_Helpers
             foreach ($block['columns'] as $col) {
                 // В столбце экрана ключ не хранится; берём из href (там дата в конце).
                 $href = (string) ($col['href'] ?? '');
-                $parts = explode('/', $href);
+                // Отрезаем query-параметры (?level=...).
+                $pos = strpos($href, '?');
+                $clean = $pos !== false ? substr($href, 0, $pos) : $href;
+                $parts = explode('/', $clean);
                 $last = $parts[count($parts) - 1] ?? '';
 
                 if ($last !== '' && preg_match('/^\d{4}-\d{2}-\d{2}$/', $last)) {
@@ -474,12 +485,11 @@ trait StatisticsChecks_Helpers
         return 15;
     }
 
-    /** Ожидаемая клетка: текст, пометка, цвет.
-     * @return array{'text': string, 'purple': bool, 'color': string} */
+    /** Ожидаемая клетка: пометка и цвет (текст добавляет rows()).
+     * @return array{'purple': bool, 'color': string} */
     private static function cell(bool $purple, float $points, float $limit, bool $compare = false): array
     {
         return [
-            'text' => self::pointsText($points),
             'purple' => $purple,
             'color' => $purple || $compare ? '' : self::colour($points, $limit),
         ];
@@ -510,5 +520,11 @@ trait StatisticsChecks_Helpers
     private static function flatten(string $html): string
     {
         return (string) preg_replace('/>\s+</', '><', trim($html));
+    }
+
+    /** Сколько в разметке повторений шапки блоков (<tr class="head">). */
+    private static function headersInLayout(string $html): int
+    {
+        return substr_count($html, '<tr class="head">');
     }
 }
