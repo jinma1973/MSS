@@ -44,4 +44,21 @@
 
         syncRow(row);
     });
+
+    /*
+     * Перед отправкой поля минут включаются обратно: выключенное поле в запрос не попадает,
+     * и строку с полными сутками сервер счёл бы неполной («не хватает полей»). Значение в таком
+     * поле уже ноль, а правило «при 24 часах минут нет» сервер проверит сам.
+     */
+    document.addEventListener('submit', function (event) {
+        var form = event.target;
+
+        if (!form || typeof form.querySelectorAll !== 'function') {
+            return;
+        }
+
+        Array.prototype.forEach.call(form.querySelectorAll('[data-field="Минуты"]'), function (minutes) {
+            minutes.disabled = false;
+        });
+    });
 })();

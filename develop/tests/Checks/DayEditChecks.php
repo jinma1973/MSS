@@ -48,6 +48,9 @@ final class DayEditChecks
     /** Минуты, которые форма предлагает по шагу 5. */
     private const MINUTES = [0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55];
 
+    /** Защитная отметка формы — в проверках она подставлена, а не взята из сессии. */
+    private const CSRF = 'отметка-из-сессии';
+
     public static function run(CheckRunner $runner, ?Pdo $pdo): void
     {
         self::window($runner);
@@ -202,16 +205,93 @@ final class DayEditChecks
             'statuses' => ['ОК', 'В отпуске'],
             'norm' => '1000',
             'comment' => 'тест',
+            'csrf' => self::CSRF,
         ]);
 
         $runner->assertTrue(str_contains($html, 'data-day-row'), 'строка формы помечена для скрипта');
-        $runner->assertTrue(str_contains($html, '<select data-field="Часы">'), 'часы — списком');
+        $runner->assertTrue(str_contains($html, '<select name="r0_Часы" data-field="Часы">'), 'часы — списком');
         $runner->assertTrue(str_contains($html, '<option value="22" selected'), 'выбранные часы стоят явно');
-        $runner->assertTrue(str_contains($html, '<select data-field="Статус">'), 'статус — списком');
+        $runner->assertTrue(str_contains($html, '<select name="r0_Статус" data-field="Статус">'), 'статус — списком');
         $runner->assertTrue(str_contains($html, 'value="5000"'), 'сырая оплата — в поле');
         $runner->assertTrue(str_contains($html, 'value="1000"'), 'норма — в поле');
         $runner->assertTrue(str_contains($html, 'class="error"'), 'слово о дне вне окна — предупреждением');
         $runner->assertTrue(str_contains($html, 'href="/day/skripki/2026-12-08"'), 'возврат к дню — ссылкой');
+
+        // Запись дня уходит на адрес дня, а не на адрес страницы правки: правка — это чтение (§5).
+        $runner->assertTrue(
+            str_contains($html, '<form method="post" action="/day/skripki/2026-12-08">'),
+            'форма отправляет запрос на адрес дня'
+        );
+        $runner->assertTrue(
+            str_contains($html, '<input name="_csrf" type="hidden" value="' . self::CSRF . '">'),
+            'защитная отметка — скрытым полем'
+        );
+        $runner->assertTrue(
+            str_contains($html, '<input name="r0_Фамилия" type="hidden" value="Иванов">'),
+            'фамилия — скрытым полем строки'
+        );
+        $runner->assertTrue(
+            str_contains($html, '<input name="r0_Имя" type="hidden" value="Иван">'),
+            'имя — скрытым полем строки'
+        );
+        $runner->assertTrue(
+            str_contains($html, '<input name="r0_Оплата" type="number"'),
+            'оплата строки — полем с именем строки'
+        );
+        $runner->assertTrue(str_contains($html, '<input name="norm"'), 'норма дня — полем с именем дня');
+        $runner->assertTrue(str_contains($html, '<textarea name="comment"'), 'комментарий — полем с именем дня');
+        $runner->assertTrue(
+            str_contains($html, '<button type="submit">Сохранить в базе данных</button>'),
+            'кнопка записи — словами v2'
+        );
+
+        // Строки после неудачного сохранения: те же поля плюс слова о находках над таблицей.
+        // Ни одного поля с чужим номером строки — номера идут подряд, с нуля (так их ждёт DaySave).
+        $again = $view->renderPartial('day/edit.php', [
+            'title' => 'Правка работы группы скрипок',
+            'dayUrl' => '/day/skripki/2026-12-08',
+            'warning' => null,
+            'rows' => [
+                [
+                    'Фамилия' => 'Иванов',
+                    'Имя' => 'Иван',
+                    'Статус' => 'ОК',
+                    'Часы' => 24,
+                    'Минуты' => 0,
+                    'ЧасыВарианты' => range(0, 24),
+                    'МинутыВарианты' => [0],
+                    'Оплата' => 'не рубль',
+                    'Класс' => '',
+                ],
+            ],
+            'statuses' => ['ОК'],
+            'norm' => '',
+            'comment' => 'без ошибок не бывает',
+            'csrf' => self::CSRF,
+            'errors' => ['Строка формы r0: оплата — целое число от 0 до 99999 рублей.'],
+        ]);
+
+        $runner->assertTrue(
+            str_contains($again, 'name="r0_Оплата"'),
+            'после неудачного сохранения строка остаётся на месте'
+        );
+        $runner->assertTrue(
+            str_contains($again, 'value="не рубль"'),
+            'в поле — набранное, а не подставленный ноль'
+        );
+        $runner->assertTrue(
+            str_contains($again, '<p class="error">День не сохранён: в форме есть ошибки.</p>'),
+            'перед словами о находках — слово о том, что день не сохранён'
+        );
+        $runner->assertTrue(
+            str_contains($again, 'оплата — целое число от 0 до 99999 рублей.'),
+            'слово о находке — на странице'
+        );
+        $runner->assertSame(
+            false,
+            str_contains($html, 'День не сохранён'),
+            'без находок слова о них нет'
+        );
     }
 
     private static function dayLink(CheckRunner $runner): void

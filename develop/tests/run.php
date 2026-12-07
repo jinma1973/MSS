@@ -20,6 +20,7 @@ use App\Support\Config\Config;
 use App\Tests\Checks\CalendarChecks;
 use App\Tests\Checks\DayChecks;
 use App\Tests\Checks\DayEditChecks;
+use App\Tests\Checks\DaySaveChecks;
 use App\Tests\Checks\DayScreenChecks;
 use App\Tests\Checks\GroupChecks;
 use App\Tests\Checks\HealthChecks;
@@ -208,6 +209,13 @@ if ($wanted('DayScreenChecks')) {
 // тем же слоем, которым её открывает страница правки.
 if ($wanted('DayEditChecks')) {
     DayEditChecks::run($runner, $pdo);
+}
+
+// Запись дня — после формы правки: она проверяет то самое, что форма присылает, и пишет день
+// по-настоящему — в копию базы, за 1899 год, убирая за собой в любом случае. Идёт до экранов
+// суммы и статистики: они считают по настоящим дням, и чужих строк им видеть не надо.
+if ($wanted('DaySaveChecks')) {
+    DaySaveChecks::run($runner, $pdo);
 }
 
 if ($wanted('SumScreenChecks')) {

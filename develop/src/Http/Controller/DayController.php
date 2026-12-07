@@ -4,13 +4,16 @@ declare(strict_types=1);
 namespace App\Http\Controller;
 
 use App\Domain\Day\CalendarNames;
+use App\Domain\Day\DayDraft;
 use App\Domain\Day\DayInput;
+use App\Domain\Day\DaySave;
 use App\Domain\Day\DayState;
 use App\Domain\Day\EditWindow;
 use App\Domain\Day\MonthGrid;
 use App\Domain\Points\PointsFormula;
 use App\Infrastructure\Database\Connection;
 use App\Infrastructure\Database\DayRepository;
+use App\Infrastructure\Database\DayWriter;
 use App\Infrastructure\Database\GroupRepository;
 use App\Infrastructure\Database\MetaRepository;
 use App\Infrastructure\Database\MusicianRepository;
@@ -18,6 +21,8 @@ use App\Infrastructure\Database\SettingsRepository;
 use App\Infrastructure\Database\SqlLog;
 use App\Support\Config\Config;
 use App\Support\Config\Settings;
+use App\Support\Security\Csrf;
+use App\Support\Session\Flash;
 use App\Support\View\Format;
 use App\Support\View\View;
 use DateTimeImmutable;
@@ -32,9 +37,10 @@ use DateTimeImmutable;
  *   - разметки здесь тоже нет. Данные для шаблонов собирает screenData, и она же — точка, которой
  *     разметка проверяется без базы (tests/Checks/DayScreenChecks). Поэтому screenData чистая:
  *     ни соединения, ни настроек внутри, всё приходит аргументами;
- *   - страница правки живёт здесь же: адрес тот же, разбор адреса и 404 — те же, что у просмотра
- *     (edit, editData). А вот запись дня здесь не живёт: сохранение — шаг 6 плана, и кнопки
- *     в форме пока нет (sql-layer/12, вопрос 6).
+ *   - страница правки и запись дня живут здесь же: адрес тот же, разбор адреса и 404 — те же, что
+ *     у просмотра (edit, editData), а запись — save. Правил в записи столько же, сколько в чтении:
+ *     «что считается верным вводом» решает DaySave, «как это ложится в базу» — DayWriter,
+ *     а контроллер ведёт только разговор с человеком — форма, слово, перенаправление.
  *
  * Адрес разбирается по правилам самого приложения, а не «как получится»: несуществующая группа,
  * несуществующая дата (в том числе 30 февраля) и месяц не в формате ГГГГ-ММ — это 404 со списком
@@ -47,6 +53,18 @@ use DateTimeImmutable;
  */
 final class DayController
 {
+    /**
+     * Ответ на запрос с непонятой защитной отметкой: форма показывается заново, а набранное
+     * в ней не остаётся. Так честнее, чем подставлять в поля то, что пришло из запроса, который
+     * не признан своим: разбирать его нельзя, а сказать человеку, что именно не так, — нужно.
+     *
+     * Слово живёт здесь, а не в DaySave: сборка формы о защитной отметке ничего не знает — она
+     * про день, а не про запрос.
+     */
+    private const STALE_FORM = 'Форма устарела: страница была открыта слишком долго, поэтому'
+        . ' защитная отметка в ней не совпала. Данные из формы не сохранены: обновите страницу'
+        . ' и заполните её заново.';
+
     public function __construct(
         private readonly Config $config,
         private readonly View $view,
@@ -99,6 +117,10 @@ final class DayController
         // проверяется отдельно от таблицы дня.
         $data['calendarHtml'] = $this->view->renderPartial('day/calendar.php', $data);
 
+        // Слово о записи дня (Flash::put в save). Сборка данных чистая и о сессии не знает,
+        // поэтому слово добавляется здесь, где страница и отдаётся.
+        $data['flash'] = Flash::take();
+
         $this->view->render('day/show.php', $data);
     }
 
@@ -133,7 +155,7 @@ final class DayController
 
         // Несколько чтений, а не одно: форма правки и список статусов — разные вещи, и список
         // статусов не зависит от дня вовсе. Три запроса на страницу — столько же, сколько в v2.
-        $this->view->render('day/edit.php', self::editData(
+        $this->form(self::editData(
             $group,
             $date,
             date('Y-m-d'),
@@ -142,6 +164,89 @@ final class DayController
             $musicians->all($instrument),
             $musicians->statuses()
         ));
+    }
+
+    /**
+     * Запись дня: POST /day/{группа}/{дата} (architecture.md §5 и §7, sql-layer/10 и 12).
+     *
+     * Адрес записи — адрес дня, а не страницы правки: правка — это чтение, а запись дня —
+     * отдельное действие над днём (§5). Разбор адреса и 404 здесь те же, что у просмотра
+     * и правки: адрес разбирает один контроллер, и служебная проверка вида «{date}» в маршруте
+     * нарочно не стоит.
+     *
+     * Порядок шагов не случаен, и каждый отвечает за своё:
+     *
+     *   1. группа и дата — из адреса: чужой группы и тридцатого февраля здесь нет, как и у чтения;
+     *   2. подделанный запрос отклоняется до всякой работы с базой (`Csrf`), и человек узнаёт
+     *      об этом словами: форма могла пролежать открытой дольше, чем живёт сессия. Показывается
+     *      та же форма, но собранная заново из базы: набранное не сохранено и об этом сказано прямо —
+     *      запрос, который не признан своим, разбирать нельзя;
+     *   3. разбор формы и все проверки — в `DaySave`: в контроллере правил нет, чтобы они
+     *      не разъехались с тем, что проверяют случаи в прогоне;
+     *   4. находки есть — та же форма с набранным и со словами, и ни одной записи в базе. Ответ
+     *      на такой запрос — 400, а не 200: запрос не принят, и это видно и человеку, и проверке;
+     *   5. находок нет — одна транзакция в `DayWriter`. Беда из неё летит наверх: откат сделан
+     *      внутри, а ответит точка входа страницей ошибки и строкой в журнале сервера
+     *      (architecture/13). «Половины дня» не бывает ни в одном случае;
+     *   6. запись сделана — перенаправление 303 на экран дня, а слово о ней — в сессию (`Flash`):
+     *      без перенаправления обновление страницы сохраняло бы день второй раз.
+     *
+     * Предел длины комментария спрашивается у базы (`DayRepository::commentLimit`): длину колонки
+     * знает только она, и её место — в проверках, а не в отказе вставки.
+     *
+     * @param array<string, string> $params
+     */
+    public function save(array $params): void
+    {
+        // Адрес приходит закодированным: имя группы может быть кириллицей или с пробелом.
+        $latin = rawurldecode((string) ($params['group'] ?? ''));
+        $date = rawurldecode((string) ($params['date'] ?? ''));
+
+        $pdo = Connection::create((array) $this->config->get('db', []), $this->sqlLog);
+        $groups = new GroupRepository($pdo);
+        $group = $groups->byLatin($latin) ?? $groups->byRussian($latin);
+
+        if ($group === null || !DayState::isDate($date)) {
+            $this->notFound($groups, new MetaRepository($pdo));
+
+            return;
+        }
+
+        $instrument = $group['Инструмент'];
+        $dayUrl = self::dayUrl($latin, $date);
+        $days = new DayRepository($pdo);
+        $musicians = new MusicianRepository($pdo);
+
+        if (!Csrf::check($_POST['_csrf'] ?? null)) {
+            // День читается заново, а не берётся из запроса: запрос, который не признан своим,
+            // разбирать нельзя — ни одной строки из него в форме не остаётся.
+            $again = self::editData(
+                $group,
+                $date,
+                date('Y-m-d'),
+                $days->dayRow($instrument, $date),
+                $days->dayForEdit($instrument, $date),
+                $musicians->all($instrument),
+                $musicians->statuses()
+            );
+            $this->form($again + ['errors' => [self::STALE_FORM]], 400);
+
+            return;
+        }
+
+        $statuses = $musicians->statuses();
+        $draft = DaySave::read($_POST, $statuses, $musicians->all($instrument), $days->commentLimit());
+
+        if ($draft->hasErrors()) {
+            $this->form(self::saveData($group, $date, date('Y-m-d'), $draft, $statuses), 400);
+
+            return;
+        }
+
+        (new DayWriter($pdo))->write($instrument, $date, $draft, self::editor());
+
+        Flash::put('Информация сохранена в базе данных');
+        self::redirect($dayUrl);
     }
 
     /**
@@ -335,6 +440,28 @@ final class DayController
         array $musicians,
         array $statuses
     ): array {
+        return self::formShell($group, $date, $today) + [
+            // Строки дня берутся как есть: оплата в них сырая, пересчёта нет вовсе.
+            'rows' => self::editRows($rows === [] ? self::rowsFromMusicians($musicians) : $rows),
+            'statuses' => $statuses,
+            'norm' => self::machineNumber($dayRow === null ? null : ($dayRow['НормаОплаты'] ?? null)),
+            'comment' => $dayRow === null ? '' : (string) ($dayRow['Комментарий'] ?? ''),
+        ];
+    }
+
+    /**
+     * Общая часть обеих сборок формы правки: шапка, адреса и предупреждение об окне правки.
+     *
+     * Отделена не ради краткости, а потому что здесь одно и то же правило: форма после чтения
+     * из базы (editData) и она же после неудачного сохранения (saveData) — это одна форма,
+     * и разойтись их шапки не должны.
+     *
+     * @param array{Инструмент: string, Instrument: string, Ирм: string, НормаОплаты: float|null} $group
+     *
+     * @return array<string, mixed>
+     */
+    private static function formShell(array $group, string $date, string $today): array
+    {
         $latin = (string) $group['Instrument'];
 
         return [
@@ -344,11 +471,61 @@ final class DayController
                 . CalendarNames::dateWeekdayPhrase($date) . ', ' . CalendarNames::dateText($date),
             'dayUrl' => self::dayUrl($latin, $date),
             'warning' => EditWindow::warning($date, $today),
-            // Строки дня берутся как есть: оплата в них сырая, пересчёта нет вовсе.
-            'rows' => self::editRows($rows === [] ? self::rowsFromMusicians($musicians) : $rows),
+        ];
+    }
+
+    /**
+     * Данные формы правки после неудачного сохранения: набранное возвращается как есть.
+     *
+     * Та же форма, что и после чтения из базы, но значения берутся из запроса, а не из базы:
+     * человек должен увидеть свои знаки, а не наши нули. Оплата возвращается буквально, даже
+     * если это не число: показать «0» вместо «12 руб» — значит отнять у человека и то, что он
+     * написал, и причину, по которой запись не прошла. Списки часов и минут тоже строятся
+     * по правилу DayInput, а непонятное значение дописывается в список: молча подменить ввод
+     * нельзя, иначе человек не поймёт, что именно не так.
+     *
+     * Слова о находках приходят из DayDraft одним списком, без разбора по строкам: человеку
+     * нужен весь список сразу, а не по одной находке за нажатие.
+     *
+     * @param array{Инструмент: string, Instrument: string, Ирм: string, НормаОплаты: float|null} $group
+     * @param list<string> $statuses
+     *
+     * @return array<string, mixed>
+     */
+    public static function saveData(
+        array $group,
+        string $date,
+        string $today,
+        DayDraft $draft,
+        array $statuses
+    ): array {
+        $rows = [];
+
+        foreach ($draft->rows() as $row) {
+            $hours = $row['Часы'];
+            $minutes = $row['Минуты'];
+
+            $rows[] = [
+                'Фамилия' => $row['Фамилия'],
+                'Имя' => $row['Имя'],
+                'Статус' => $row['Статус'],
+                'Часы' => $hours,
+                'Минуты' => $minutes,
+                'ЧасыВарианты' => self::options(DayInput::hours(), $hours),
+                'МинутыВарианты' => self::options(DayInput::minutesFor($hours), $minutes),
+                'Оплата' => $row['Оплата'],
+                // Класс строки — только «не считается в среднем»: он берётся из карточки
+                // музыканта, а не из формы, и потому не зависит от того, что ввели.
+                'Класс' => $row['Учёт'] === 0 ? 'ignore' : '',
+            ];
+        }
+
+        return self::formShell($group, $date, $today) + [
+            'rows' => $rows,
             'statuses' => $statuses,
-            'norm' => self::machineNumber($dayRow === null ? null : ($dayRow['НормаОплаты'] ?? null)),
-            'comment' => $dayRow === null ? '' : (string) ($dayRow['Комментарий'] ?? ''),
+            'norm' => $draft->normText(),
+            'comment' => $draft->comment(),
+            'errors' => $draft->errors(),
         ];
     }
 
@@ -560,6 +737,57 @@ final class DayController
         $address = url('/day/' . rawurlencode($latin) . '/' . $date);
 
         return $month === null ? $address : $address . '?month=' . $month;
+    }
+
+    /**
+     * Показать форму правки. К собранным данным добавляется только токен защиты от подделки.
+     *
+     * Токен приходит не из сборки, и это нарочно: сборка чистая (editData, saveData) и проверяется
+     * без базы и без сессии, а токен живёт в сессии и заводится при первом обращении к нему.
+     * Поэтому он добавляется здесь, где форма и показывается.
+     *
+     * @param array<string, mixed> $data
+     */
+    private function form(array $data, int $status = 200): void
+    {
+        $this->view->render('day/edit.php', $data + ['csrf' => Csrf::token()], $status);
+    }
+
+    /**
+     * Кто вносит данные — то, что уедет отметкой о редакторе в три таблицы (sql-layer/10, п. 6).
+     *
+     * Фамилия, имя и группа пусты: системы прав ещё нет (шаг 7), и выдумывать за человека имя
+     * нельзя — пустое значение и значит «редактор неизвестен», а строка о редакторе на экране дня
+     * такую отметку не показывает вовсе (editorLine). Адрес берётся из заголовка нашего сервера:
+     * `REMOTE_ADDR` — это адрес прокси, а не человека (architecture/01). Браузер приходит строкой
+     * `User-Agent` как есть; урезает её до длины колонки уже DayWriter.
+     *
+     * @return array{Фамилия: string, Имя: string, Инструмент: string, Адрес: string, Браузер: string}
+     */
+    private static function editor(): array
+    {
+        $address = $_SERVER['HTTP_X_REAL_IP'] ?? '';
+        $browser = $_SERVER['HTTP_USER_AGENT'] ?? '';
+
+        return [
+            'Фамилия' => '',
+            'Имя' => '',
+            'Инструмент' => '',
+            'Адрес' => is_string($address) ? trim($address) : '',
+            'Браузер' => is_string($browser) ? trim($browser) : '',
+        ];
+    }
+
+    /**
+     * Ответ на запись — перенаправление: без него обновление страницы сохраняло бы день второй раз.
+     *
+     * Тела у ответа нет вовсе, и заголовок ставится до всякого вывода: страница, показанная здесь
+     * же, перенаправление бы отменила (architecture/01). Поэтому вызывающий сразу возвращает
+     * управление, а слово о записи человек увидит уже на экране дня — его несёт сессия (Flash).
+     */
+    private static function redirect(string $address): void
+    {
+        header('Location: ' . $address, true, 303);
     }
 
     /**

@@ -10,6 +10,7 @@ use App\Support\View\View;
 use App\Tests\Checks\CalendarChecks;
 use App\Tests\Checks\DayChecks;
 use App\Tests\Checks\DayEditChecks;
+use App\Tests\Checks\DaySaveChecks;
 use App\Tests\Checks\DayScreenChecks;
 use App\Tests\Checks\GroupChecks;
 use App\Tests\Checks\HealthChecks;
@@ -83,6 +84,10 @@ final class TestsController
         // Форма правки — после экрана дня: она читает те же строки, но с сырой оплатой, и проверяется
         // тем же слоем, которым её открывает страница правки.
         DayEditChecks::run($runner, $pdo);
+        // Запись дня — после формы правки: она проверяет то самое, что форма присылает, и пишет
+        // день по-настоящему — в копию базы, за 1899 год, убирая за собой в любом случае. Идёт
+        // до экранов суммы и статистики: они считают по настоящим дням, и чужих строк им не надо.
+        DaySaveChecks::run($runner, $pdo);
         SumScreenChecks::run($runner, $pdo);
         StatisticsChecks::run($runner, $pdo);
         // Главная — после экранов: она печатает ссылки на них, и проверяются эти ссылки тем же
