@@ -11,6 +11,7 @@ use App\Tests\Checks\CalendarChecks;
 use App\Tests\Checks\DayChecks;
 use App\Tests\Checks\DayScreenChecks;
 use App\Tests\Checks\GroupChecks;
+use App\Tests\Checks\HealthChecks;
 use App\Tests\Checks\MetaChecks;
 use App\Tests\Checks\PeriodChecks;
 use App\Tests\Checks\PointsChecks;
@@ -80,6 +81,9 @@ final class TestsController
         DayScreenChecks::run($runner, $pdo, $this->config);
         SumScreenChecks::run($runner, $pdo);
         StatisticsChecks::run($runner, $pdo);
+        // Главная — после экранов: она печатает ссылки на них, и проверяются эти ссылки тем же
+        // слоем, которым их открывает страница.
+        HealthChecks::run($runner, $pdo);
         // Счётчик запросов — последним: он проверяет и каркас, и само соединение, то есть то,
         // на чём стоят все предыдущие проверки.
         SqlLogChecks::run($runner, $pdo, $db);

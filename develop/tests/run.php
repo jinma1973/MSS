@@ -21,6 +21,7 @@ use App\Tests\Checks\CalendarChecks;
 use App\Tests\Checks\DayChecks;
 use App\Tests\Checks\DayScreenChecks;
 use App\Tests\Checks\GroupChecks;
+use App\Tests\Checks\HealthChecks;
 use App\Tests\Checks\MetaChecks;
 use App\Tests\Checks\PeriodChecks;
 use App\Tests\Checks\PointsChecks;
@@ -141,6 +142,10 @@ SettingsChecks::run($runner, $pdo, $config);
 DayScreenChecks::run($runner, $pdo, $config);
 SumScreenChecks::run($runner, $pdo);
 StatisticsChecks::run($runner, $pdo);
+
+// Главная — после экранов: она печатает ссылки на сумму и статистику, и проверяются эти ссылки
+// тем же слоем, которым их открывает страница.
+HealthChecks::run($runner, $pdo);
 
 // Счётчик запросов — последним: он проверяет и каркас страницы, и само соединение, то есть то,
 // на чём стоят все предыдущие проверки. Соединение он открывает своё и с теми же параметрами,

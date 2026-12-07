@@ -4,6 +4,7 @@
  *
  * @var \App\Support\Config\Config $config
  * @var array{ok: bool, error: string, version: string, tables: int, sql_mode: string, counts: array<string, int>} $db
+ * @var list<array{Название: string, Сумма: string, Статистика: string}> $groups
  */
 
 $docRoot = realpath((string) ($_SERVER['DOCUMENT_ROOT'] ?? ''));
@@ -49,6 +50,32 @@ $outside = $docRoot !== false && $cfgDir !== false
 <p class="error">Соединение не установлено.</p>
 <p><code><?= e($db['error']) ?></code></p>
 <p>Проверьте реквизиты в <code>config/local.php</code> и права пользователя БД на эту базу.</p>
+<?php endif; ?>
+
+<h2>Группы</h2>
+
+<?php // Список групп — временный, вместо страницы групп v2 (instruments.php): он нужен, чтобы
+// сверить новый расчёт со старым глазами, группой за группой. Подпись — «Ирм», как в v2
+// («Группа скрипок»), сумма открывается без параметров — это и есть весь учётный период. ?>
+<p class="note">Ссылки — на весь учётный период: у суммы отсутствующие даты и означают весь период
+группы, статистика открывается третьим уровнем («весь учётный период»). Так же называлась и вела
+себя страница групп в v2 — только там статистики рядом не было.</p>
+
+<?php if ($groups === []): ?>
+<p class="note">Список групп появится, когда база ответит.</p>
+<?php else: ?>
+<table>
+<tbody>
+<tr class="head"><td>Группа</td><td>Сумма</td><td>Статистика</td></tr>
+<?php foreach ($groups as $group): ?>
+<tr>
+<td>Группа <?= e($group['Название']) ?></td>
+<td><a href="<?= e($group['Сумма']) ?>">баллы за период</a></td>
+<td><a href="<?= e($group['Статистика']) ?>">весь учётный период</a></td>
+</tr>
+<?php endforeach; ?>
+</tbody>
+</table>
 <?php endif; ?>
 
 <p class="note">Проверка маршрута: <a href="<?= e(url('/_ping')) ?>"><?= e(url('/_ping')) ?></a></p>
