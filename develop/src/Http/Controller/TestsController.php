@@ -9,6 +9,7 @@ use App\Support\Config\Config;
 use App\Support\View\View;
 use App\Tests\Checks\CalendarChecks;
 use App\Tests\Checks\DayChecks;
+use App\Tests\Checks\DayEditChecks;
 use App\Tests\Checks\DayScreenChecks;
 use App\Tests\Checks\GroupChecks;
 use App\Tests\Checks\HealthChecks;
@@ -79,6 +80,9 @@ final class TestsController
         StatsChecks::run($runner, $pdo);
         SettingsChecks::run($runner, $pdo, $this->config);
         DayScreenChecks::run($runner, $pdo, $this->config);
+        // Форма правки — после экрана дня: она читает те же строки, но с сырой оплатой, и проверяется
+        // тем же слоем, которым её открывает страница правки.
+        DayEditChecks::run($runner, $pdo);
         SumScreenChecks::run($runner, $pdo);
         StatisticsChecks::run($runner, $pdo);
         // Главная — после экранов: она печатает ссылки на них, и проверяются эти ссылки тем же

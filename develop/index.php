@@ -133,6 +133,10 @@ $router->get('/_tests', [$tests, 'index']);
 $day = new DayController($config, $view, $sqlLog);
 $router->get('/day/{group}/{date}', [$day, 'show']);
 
+// Страница правки дня (architecture.md §5 и §7). Адрес — тот же экран дня плюс /edit: разбор
+// адреса и 404 со списком групп здесь те же, что у просмотра, поэтому и контроллер тот же.
+$router->get('/day/{group}/{date}/edit', [$day, 'edit']);
+
 // Экран суммы за период (architecture.md §6). Шаблон маршрута тоже без проверок: период
 // разбирает SumController — тогда непонятая дата даёт слова на экране, а не ответ без экрана.
 $sum = new SumController($config, $view, $sqlLog);

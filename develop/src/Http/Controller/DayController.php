@@ -4,13 +4,16 @@ declare(strict_types=1);
 namespace App\Http\Controller;
 
 use App\Domain\Day\CalendarNames;
+use App\Domain\Day\DayInput;
 use App\Domain\Day\DayState;
+use App\Domain\Day\EditWindow;
 use App\Domain\Day\MonthGrid;
 use App\Domain\Points\PointsFormula;
 use App\Infrastructure\Database\Connection;
 use App\Infrastructure\Database\DayRepository;
 use App\Infrastructure\Database\GroupRepository;
 use App\Infrastructure\Database\MetaRepository;
+use App\Infrastructure\Database\MusicianRepository;
 use App\Infrastructure\Database\SettingsRepository;
 use App\Infrastructure\Database\SqlLog;
 use App\Support\Config\Config;
@@ -29,8 +32,9 @@ use DateTimeImmutable;
  *   - разметки здесь тоже нет. Данные для шаблонов собирает screenData, и она же — точка, которой
  *     разметка проверяется без базы (tests/Checks/DayScreenChecks). Поэтому screenData чистая:
  *     ни соединения, ни настроек внутри, всё приходит аргументами;
- *   - запись дня здесь не живёт: страница правки — шаг 6 плана, и ссылки на неё пока нет
- *     (sql-layer/12, вопрос 6).
+ *   - страница правки живёт здесь же: адрес тот же, разбор адреса и 404 — те же, что у просмотра
+ *     (edit, editData). А вот запись дня здесь не живёт: сохранение — шаг 6 плана, и кнопки
+ *     в форме пока нет (sql-layer/12, вопрос 6).
  *
  * Адрес разбирается по правилам самого приложения, а не «как получится»: несуществующая группа,
  * несуществующая дата (в том числе 30 февраля) и месяц не в формате ГГГГ-ММ — это 404 со списком
@@ -99,6 +103,48 @@ final class DayController
     }
 
     /**
+     * Форма правки дня: /day/{группа}/{дата}/edit (architecture.md §5 и §7).
+     *
+     * То же чтение, что и экран дня, но с сырой оплатой: просмотр показывает норму, правка — то,
+     * что человек ввёл. Адрес разбирается теми же правилами и теми же классами, что и у просмотра,
+     * поэтому 404 со списком групп — здесь же, а не в шаблоне и не во втором контроллере.
+     *
+     * @param array<string, string> $params
+     */
+    public function edit(array $params): void
+    {
+        // Адрес приходит закодированным: имя группы может быть кириллицей или с пробелом.
+        $latin = rawurldecode((string) ($params['group'] ?? ''));
+        $date = rawurldecode((string) ($params['date'] ?? ''));
+
+        $pdo = Connection::create((array) $this->config->get('db', []), $this->sqlLog);
+        $groups = new GroupRepository($pdo);
+        $group = $groups->byLatin($latin) ?? $groups->byRussian($latin);
+
+        if ($group === null || !DayState::isDate($date)) {
+            $this->notFound($groups, new MetaRepository($pdo));
+
+            return;
+        }
+
+        $days = new DayRepository($pdo);
+        $musicians = new MusicianRepository($pdo);
+        $instrument = $group['Инструмент'];
+
+        // Несколько чтений, а не одно: форма правки и список статусов — разные вещи, и список
+        // статусов не зависит от дня вовсе. Три запроса на страницу — столько же, сколько в v2.
+        $this->view->render('day/edit.php', self::editData(
+            $group,
+            $date,
+            date('Y-m-d'),
+            $days->dayRow($instrument, $date),
+            $days->dayForEdit($instrument, $date),
+            $musicians->all($instrument),
+            $musicians->statuses()
+        ));
+    }
+
+    /**
      * Занятость месяца экран запрашивает у репозитория, а получает функцией: так screenData
      * остаётся чистой и её можно проверить без базы. Тип возврата объявлен словами — иначе
      * PHPStan видит у замыкания безымянный array.
@@ -124,6 +170,7 @@ final class DayController
      *   state, stateWord              — состояние дня (DayState), слово — только у пустого дня;
      *   norm, paid                    — норма оплаты и признак «день оплачен»;
      *   comment, editor               — комментарий дня и строка о том, кто вносил данные;
+     *   editUrl                       — ссылка на форму правки дня;
      *   rows                          — строки таблицы, уже готовые к печати;
      *   calendar                      — клетки месяца, nav — навигация календаря.
      *
@@ -219,6 +266,9 @@ final class DayController
             'state' => $state,
             'stateWord' => DayState::screenLabel($state),
             'wordClass' => DayState::wordClass($state),
+            // Ссылка на правку показывается всем: системы прав ещё нет (шаг 7), а раздел закрыт
+            // шлюзом разработки — открыть его может только тот, кто знает пароль.
+            'editUrl' => self::dayUrl($latin, $date) . '/edit',
             'norm' => $norm,
             'paid' => $paid,
             'comment' => (string) ($dayRow['Комментарий'] ?? ''),
@@ -248,6 +298,163 @@ final class DayController
                 ] : null,
             ],
         ];
+    }
+
+    /**
+     * Данные формы правки — то, что получают шаблоны, и то, чем проверяется разметка.
+     *
+     * Функция нарочно чистая: ни соединения, ни настроек внутри, всё приходит аргументами.
+     * Иначе форму нельзя было бы проверить ни на выдуманных строках, ни без базы.
+     *
+     * Состав строк — правило, а не случайность:
+     *
+     *   - в дне есть строки — форма показывает их, и только их: музыкант без строки в этот день
+     *     не работал, и «дописывать» ему ноль незачем (в v2 было так же);
+     *   - день пуст — форма показывает всех музыкантов группы, которые считаются в среднем
+     *     (`Учёт = 1`), со статусом из карточки: иначе пустой день нельзя было бы записать.
+     *     Отсев по `Учёт` — правило v2, и оно здесь одно на все случаи.
+     *
+     * Баллы в форме не показываются: правка показывает сырую оплату, и баллы, считанные от неё,
+     * были бы третьим числом, которое не сходится ни с просмотром, ни с базой. В v2 они были
+     * в форме, но брались из базы и потому отставали (записка, §7).
+     *
+     * @param array{Инструмент: string, Instrument: string, Ирм: string, НормаОплаты: float|null} $group
+     * @param array<string, mixed>|null                                                      $dayRow    строка таблицы «Дни», NULL — строки нет
+     * @param list<array<string, mixed>>                                                     $rows      строки дня на правку (DayRepository::dayForEdit)
+     * @param list<array{Фамилия: string, Имя: string, Статус: string, Учёт: int}>            $musicians музыканты группы
+     * @param list<string>                                                                   $statuses  статусы из таблицы «Статусы»
+     *
+     * @return array<string, mixed>
+     */
+    public static function editData(
+        array $group,
+        string $date,
+        string $today,
+        ?array $dayRow,
+        array $rows,
+        array $musicians,
+        array $statuses
+    ): array {
+        $latin = (string) $group['Instrument'];
+
+        return [
+            'group' => $group,
+            'date' => $date,
+            'title' => 'Правка работы группы ' . $group['Ирм'] . ' '
+                . CalendarNames::dateWeekdayPhrase($date) . ', ' . CalendarNames::dateText($date),
+            'dayUrl' => self::dayUrl($latin, $date),
+            'warning' => EditWindow::warning($date, $today),
+            // Строки дня берутся как есть: оплата в них сырая, пересчёта нет вовсе.
+            'rows' => self::editRows($rows === [] ? self::rowsFromMusicians($musicians) : $rows),
+            'statuses' => $statuses,
+            'norm' => self::machineNumber($dayRow === null ? null : ($dayRow['НормаОплаты'] ?? null)),
+            'comment' => $dayRow === null ? '' : (string) ($dayRow['Комментарий'] ?? ''),
+        ];
+    }
+
+    /**
+     * Строки формы правки, готовые к печати: часы и минуты — двумя полями, оплата — сырая.
+     *
+     * Минуты, которые не кратны шагу 5, в список всё равно добавляются: форма показывает то,
+     * что в базе. Молча округлить — значит потерять данные при первом же сохранении; в v2 форма
+     * делала ровно это (записка, §7, п. 57 расхождений).
+     *
+     * @param list<array<string, mixed>> $rows
+     *
+     * @return list<array<string, mixed>>
+     */
+    private static function editRows(array $rows): array
+    {
+        $table = [];
+
+        foreach ($rows as $row) {
+            $accounting = (int) ($row['Учёт'] ?? 0);
+            $time = (int) ($row['Время'] ?? 0);
+            $hours = DayInput::hoursOf($time);
+            $minutes = DayInput::minutesOf($time);
+
+            $table[] = [
+                'Фамилия' => (string) ($row['Фамилия'] ?? ''),
+                'Имя' => (string) ($row['Имя'] ?? ''),
+                'Статус' => (string) ($row['Статус'] ?? ''),
+                'Часы' => $hours,
+                'Минуты' => $minutes,
+                'ЧасыВарианты' => self::options(DayInput::hours(), $hours),
+                'МинутыВарианты' => self::options(DayInput::minutesFor($hours), $minutes),
+                'Оплата' => self::machineNumber($row['Оплата'] ?? null),
+                // Класс строки — только «не считается в среднем»: статус меняется в форме,
+                // и класс, собранный на сервере, сразу устарел бы.
+                'Класс' => $accounting === 0 ? 'ignore' : '',
+            ];
+        }
+
+        return $table;
+    }
+
+    /**
+     * Строки пустого дня: все музыканты группы, которые считаются в среднем, со статусом карточки.
+     *
+     * @param list<array{Фамилия: string, Имя: string, Статус: string, Учёт: int}> $musicians
+     *
+     * @return list<array<string, mixed>>
+     */
+    private static function rowsFromMusicians(array $musicians): array
+    {
+        $rows = [];
+
+        foreach ($musicians as $musician) {
+            if ($musician['Учёт'] !== 1) {
+                continue;
+            }
+
+            $rows[] = [
+                'Фамилия' => $musician['Фамилия'],
+                'Имя' => $musician['Имя'],
+                'Статус' => $musician['Статус'],
+                'Время' => 0,
+                'Оплата' => null,
+                'Учёт' => $musician['Учёт'],
+            ];
+        }
+
+        return $rows;
+    }
+
+    /**
+     * Список значений для поля, в котором стоит текущее: то, что разрешено правилом, плюс — когда
+     * значение из базы не по правилу — само это значение.
+     *
+     * @param list<int> $allowed
+     *
+     * @return list<int>
+     */
+    private static function options(array $allowed, int $current): array
+    {
+        if (in_array($current, $allowed, true)) {
+            return $allowed;
+        }
+
+        $options = $allowed;
+        $options[] = $current;
+        sort($options);
+
+        return $options;
+    }
+
+    /**
+     * Число из базы — в том виде, в каком его принимает поле ввода: точкой и без псевдонилей.
+     */
+    private static function machineNumber(mixed $value): string
+    {
+        if ($value === null || $value === '') {
+            return '';
+        }
+
+        $number = (float) $value;
+
+        return $number === floor($number)
+            ? (string) (int) $number
+            : rtrim(rtrim(sprintf('%.2F', $number), '0'), '.');
     }
 
     /**

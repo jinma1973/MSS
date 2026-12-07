@@ -19,6 +19,7 @@ use App\Infrastructure\Database\Connection;
 use App\Support\Config\Config;
 use App\Tests\Checks\CalendarChecks;
 use App\Tests\Checks\DayChecks;
+use App\Tests\Checks\DayEditChecks;
 use App\Tests\Checks\DayScreenChecks;
 use App\Tests\Checks\GroupChecks;
 use App\Tests\Checks\HealthChecks;
@@ -94,9 +95,25 @@ date_default_timezone_set((string) $config->get('app.timezone', 'Europe/Moscow')
 $db = (array) $config->get('db', []);
 $dbHostOverride = null;
 
+/**
+ * Отбор случаев: null — весь набор.
+ *
+ * @var list<string>|null $onlyCases
+ */
+$onlyCases = null;
+
 foreach (array_slice($argv ?? [], 1) as $argument) {
     if (str_starts_with($argument, '--host=')) {
         $dbHostOverride = substr($argument, strlen('--host='));
+    }
+
+    // Отбор промежуточной проверки: --only=DayEditChecks или через запятую. По умолчанию
+    // (и всегда перед выкладкой) идёт весь набор: см. пояснение у вызова случаев ниже.
+    if (str_starts_with($argument, '--only=')) {
+        $onlyCases = array_values(array_filter(
+            array_map('trim', explode(',', substr($argument, strlen('--only=')))),
+            static fn (string $name): bool => $name !== ''
+        ));
     }
 }
 
@@ -125,33 +142,108 @@ try {
 
 $runner = new CheckRunner();
 
+// ─── Какие случаи идут в этот прогон ────────────────────────────────────────────
+//
+// По умолчанию — все, и это правило: набор случаев один и тот же у страницы /_tests и у консоли
+// (см. выше), и расхождение между ними означало бы, что проверки зависят от способа запуска.
+// Но во время работы бывает нужно быстро проверить только что написанное:
+//
+//     php tests/run.php --host=127.0.0.1 --only=DayEditChecks
+//
+// Тогда идут только названные случаи (классы из tests/Checks), порядок между ними остаётся тем
+// же — он значим (см. ниже). Это послабление для промежуточной проверки, а не способ закрыть
+// шаг: перед выкладкой набор прогоняется целиком, иначе непройденное просто не станет видно.
+// Названия, которого в наборе нет, — ошибка запуска, а не молчаливый пропуск: опечатка не
+// должна выглядеть как «всё чисто».
+$knownCases = [];
+$wanted = static function (string $name) use ($onlyCases, &$knownCases): bool {
+    $knownCases[] = $name;
+
+    return $onlyCases === null || in_array($name, $onlyCases, true);
+};
+
 // Порядок — от простого к сложному: группы и границы учёта (без них не выбрать данные для
 // остальных проверок), формула, календарь и состояния дня, день, сумма за период, статистика,
 // настройки. Календарь идёт после границ учёта: он сверяет свои состояния с экраном дня,
 // а для этого нужны группы, у которых эти границы посчитаны. Экраны идут последними:
 // экран дня читает настройки (порог «нет данных», первый день недели), а экран суммы —
 // после него, потому что оба показывают один и тот же период одними и теми же данными.
-GroupChecks::run($runner, $pdo);
-MetaChecks::run($runner, $pdo);
-CalendarChecks::run($runner, $pdo);
-PointsChecks::run($runner, $pdo);
-DayChecks::run($runner, $pdo);
-PeriodChecks::run($runner, $pdo);
-StatsChecks::run($runner, $pdo);
-SettingsChecks::run($runner, $pdo, $config);
-DayScreenChecks::run($runner, $pdo, $config);
-SumScreenChecks::run($runner, $pdo);
-StatisticsChecks::run($runner, $pdo);
+if ($wanted('GroupChecks')) {
+    GroupChecks::run($runner, $pdo);
+}
+
+if ($wanted('MetaChecks')) {
+    MetaChecks::run($runner, $pdo);
+}
+
+if ($wanted('CalendarChecks')) {
+    CalendarChecks::run($runner, $pdo);
+}
+
+if ($wanted('PointsChecks')) {
+    PointsChecks::run($runner, $pdo);
+}
+
+if ($wanted('DayChecks')) {
+    DayChecks::run($runner, $pdo);
+}
+
+if ($wanted('PeriodChecks')) {
+    PeriodChecks::run($runner, $pdo);
+}
+
+if ($wanted('StatsChecks')) {
+    StatsChecks::run($runner, $pdo);
+}
+
+if ($wanted('SettingsChecks')) {
+    SettingsChecks::run($runner, $pdo, $config);
+}
+
+if ($wanted('DayScreenChecks')) {
+    DayScreenChecks::run($runner, $pdo, $config);
+}
+
+// Форма правки — после экрана дня: она читает те же строки, но с сырой оплатой, и проверяется
+// тем же слоем, которым её открывает страница правки.
+if ($wanted('DayEditChecks')) {
+    DayEditChecks::run($runner, $pdo);
+}
+
+if ($wanted('SumScreenChecks')) {
+    SumScreenChecks::run($runner, $pdo);
+}
+
+if ($wanted('StatisticsChecks')) {
+    StatisticsChecks::run($runner, $pdo);
+}
 
 // Главная — после экранов: она печатает ссылки на сумму и статистику, и проверяются эти ссылки
 // тем же слоем, которым их открывает страница.
-HealthChecks::run($runner, $pdo);
+if ($wanted('HealthChecks')) {
+    HealthChecks::run($runner, $pdo);
+}
 
 // Счётчик запросов — последним: он проверяет и каркас страницы, и само соединение, то есть то,
 // на чём стоят все предыдущие проверки. Соединение он открывает своё и с теми же параметрами,
 // что прогон: у страницы и у команды они разные (см. --host выше), и проверка не должна
 // зависеть от того, откуда её запустили.
-SqlLogChecks::run($runner, $pdo, $db);
+if ($wanted('SqlLogChecks')) {
+    SqlLogChecks::run($runner, $pdo, $db);
+}
+
+// Отбор с чужим названием — ошибка запуска (см. выше). Перечень известных печатается рядом
+// с ошибкой: так опечатка видна сразу, а не выясняется «проверок не было, значит всё хорошо».
+if ($onlyCases !== null) {
+    $missing = array_values(array_diff($onlyCases, $knownCases));
+
+    if ($missing !== []) {
+        fwrite(STDERR, 'Неизвестные случаи: ' . implode(', ', $missing) . "\n");
+        fwrite(STDERR, 'Известные случаи: ' . implode(', ', $knownCases) . "\n");
+
+        exit(2);
+    }
+}
 
 echo "Проверки СУЗМ\n";
 echo 'PHP:  ' . PHP_VERSION . ' (' . PHP_SAPI . ")\n";
@@ -159,6 +251,12 @@ echo 'Настройки: ' . $configDirectories[0] . "\n";
 echo $pdo !== null
     ? 'База: ' . $dbName . ', ' . $dbVersion . ', хост ' . $db['host'] . "\n"
     : "База: нет соединения — " . $dbError . "\n";
+
+// Отбор виден в самом отчёте: иначе «пройдено: 12» читалось бы как весь набор (архитектура §12).
+if ($onlyCases !== null) {
+    echo 'Случаи: только ' . implode(', ', $onlyCases) . " — не весь набор\n";
+}
+
 echo str_repeat('-', 72) . "\n";
 
 foreach ($runner->grouped() as $group) {

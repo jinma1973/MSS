@@ -8,6 +8,7 @@
  *
  * @var string $title
  * @var string $date
+ * @var string $editUrl
  * @var string|null $stateWord
  * @var string|null $wordClass
  * @var float|null $norm
@@ -23,6 +24,9 @@ use App\Support\View\Format;
 <?php // Календарь идёт первым: он выровнен вправо (float, как в v2) и потому должен начаться выше заголовка ?>
 <?= $calendarHtml ?>
 <p><span class="h"><?= e($title) ?></span></p>
+<?php // Ссылка на правку: страница есть, поэтому и ссылка есть (sql-layer/12, вопрос 6).
+// Показывается всем: системы прав ещё нет (шаг 7), а раздел закрыт шлюзом разработки ?>
+<p><a href="<?= e($editUrl) ?>">Редактировать</a></p>
 <?php if ($rows === []): ?>
 <?php // Слово о состоянии печатается вместо таблицы — как в v2: либо таблица, либо слово ?>
 <p class="<?= e((string) $wordClass) ?>"><?= e((string) $stateWord) ?></p>
