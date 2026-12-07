@@ -597,7 +597,7 @@ final class DaySaveChecks
      */
     private static function column(array $rows, string $name): array
     {
-        return array_values(array_map(static fn (array $row): int => (int) $row[$name], $rows));
+        return array_map(static fn (array $row): int => (int) $row[$name], $rows);
     }
 
     /**
