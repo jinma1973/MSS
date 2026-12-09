@@ -7,6 +7,7 @@ use App\Infrastructure\Database\Connection;
 use App\Infrastructure\Database\SqlLog;
 use App\Support\Config\Config;
 use App\Support\View\View;
+use App\Tests\Checks\AuthChecks;
 use App\Tests\Checks\CalendarChecks;
 use App\Tests\Checks\DayChecks;
 use App\Tests\Checks\DayEditChecks;
@@ -93,6 +94,9 @@ final class TestsController
         // Главная — после экранов: она печатает ссылки на них, и проверяются эти ссылки тем же
         // слоем, которым их открывает страница.
         HealthChecks::run($runner, $pdo);
+        // Вход, права и сессия — после экранов: случаи заводят выдуманных музыкантов в копии базы
+        // и убирают за собой, а экраны считают музыкантов и дни, и чужих строк им видеть не надо.
+        AuthChecks::run($runner, $pdo);
         // Счётчик запросов — последним: он проверяет и каркас, и само соединение, то есть то,
         // на чём стоят все предыдущие проверки.
         SqlLogChecks::run($runner, $pdo, $db);

@@ -22,6 +22,7 @@ declare(strict_types=1);
 
 use App\Infrastructure\Database\Connection;
 use App\Support\Config\Config;
+use App\Tests\Checks\AuthChecks;
 use App\Tests\Checks\CalendarChecks;
 use App\Tests\Checks\DayChecks;
 use App\Tests\Checks\DayEditChecks;
@@ -250,6 +251,12 @@ if ($wanted('StatisticsChecks')) {
 // тем же слоем, которым их открывает страница.
 if ($wanted('HealthChecks')) {
     HealthChecks::run($runner, $pdo);
+}
+
+// Вход, права и сессия — после экранов: случаи заводят выдуманных музыкантов в копии базы
+// и убирают за собой, а экраны считают музыкантов и дни, и чужих строк им видеть не надо.
+if ($wanted('AuthChecks')) {
+    AuthChecks::run($runner, $pdo);
 }
 
 // Счётчик запросов — последним: он проверяет и каркас страницы, и само соединение, то есть то,
