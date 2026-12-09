@@ -4,17 +4,24 @@ declare(strict_types=1);
 /**
  * Единственная точка входа.
  *
- * Порядок важен: ошибки → настройки → сессия → шлюз → маршрутизация → ответ.
+ * Порядок важен: ошибки → настройки → сессия → шлюз → маршрутизация → право маршрута → ответ.
  * Настройки читаются до всего остального: без конфига нет ни БД, ни шлюза.
  */
 
+use App\Domain\Auth\Rights;
 use App\Http\Controller\DayController;
 use App\Http\Controller\HealthController;
+use App\Http\Controller\LoginController;
 use App\Http\Controller\StatsController;
 use App\Http\Controller\SumController;
 use App\Http\Controller\TestsController;
+use App\Http\Middleware\AuthGate;
 use App\Http\Middleware\DevGateway;
+use App\Infrastructure\Database\Connection;
+use App\Infrastructure\Database\GroupRepository;
+use App\Infrastructure\Database\MetaRepository;
 use App\Infrastructure\Database\SqlLog;
+use App\Infrastructure\Database\UserRepository;
 use App\Support\Config\Config;
 use App\Support\Router\Router;
 use App\Support\Session\Session;
@@ -119,40 +126,57 @@ if (!$gateway->handle()) {
 // 6. Маршрутизация.
 $router = new Router(APP_BASE);
 
+// Главная — диагностика каркаса (§5), права у неё нет, и она открыта всем. Показывает она адреса,
+// а не содержимое: день, сумма и статистика закрыты правом «Просмотр» и сами отправят не вошедшего
+// на форму входа. Настоящее место главной — переход на сумму своей группы или на форму входа;
+// это вместе с переездом списка групп в «Настройки → Группы», когда появятся админ-экраны.
 $health = new HealthController($config, $view, $sqlLog);
 $router->get('/', [$health, 'index']);
 
-// Проверки вместо PHPUnit: Composer на хосте недоступен, vendor/ выгрузить нечем
-// (architecture.md §1). Право «Техобслуживание» появится вместе с системой прав.
+// Проверки вместо PHPUnit: Composer на хосте недоступен, vendor/ выгрузить нечем (architecture.md §1).
+// Право «Техобслуживание» (§5): проверки ходят по всей базе и показывают её содержимое, поэтому
+// открыты только тому, кто отвечает за всю систему. Набор случаев здесь тот же, что в консольном
+// прогоне (tests/run.php): страница и консоль вызывают одни и те же файлы, а не два похожих списка.
 $tests = new TestsController($config, $view, $sqlLog);
-$router->get('/_tests', [$tests, 'index']);
+$router->get('/_tests', [$tests, 'index'], Rights::SERVICE);
 
 // Экран дня (architecture.md §5 и §7). Шаблон маршрута нарочно без проверок вида
 // {date:[0-9]{4}-[0-9]{2}-[0-9]{2}}: адрес разбирает DayController, чтобы опечатка в дате
 // давала 404 со списком групп, а не ответ маршрутизатора без него.
 $day = new DayController($config, $view, $sqlLog);
-$router->get('/day/{group}/{date}', [$day, 'show']);
+$router->get('/day/{group}/{date}', [$day, 'show'], Rights::VIEW);
 
 // Страница правки дня (architecture.md §5 и §7). Адрес — тот же экран дня плюс /edit: разбор
 // адреса и 404 со списком групп здесь те же, что у просмотра, поэтому и контроллер тот же.
-$router->get('/day/{group}/{date}/edit', [$day, 'edit']);
+$router->get('/day/{group}/{date}/edit', [$day, 'edit'], Rights::EDIT);
 
 // Сохранение дня (architecture.md §5 и §7, sql-layer/10). Адрес записи — адрес дня, а не страницы
 // правки: правка — это чтение, а запись — отдельное действие над днём. Ответ — перенаправление
 // на экран дня, чтобы обновление страницы не сохраняло день второй раз.
-$router->post('/day/{group}/{date}', [$day, 'save']);
+$router->post('/day/{group}/{date}', [$day, 'save'], Rights::EDIT);
 
 // Экран суммы за период (architecture.md §6). Шаблон маршрута тоже без проверок: период
 // разбирает SumController — тогда непонятая дата даёт слова на экране, а не ответ без экрана.
 $sum = new SumController($config, $view, $sqlLog);
-$router->get('/sum/{group}', [$sum, 'show']);
+$router->get('/sum/{group}', [$sum, 'show'], Rights::VIEW);
 
 // Экран статистики (architecture.md §7). Дата в адресе обязательна: статистика показывает
 // период, в который попадает эта дата, а месяц и год по ней считает StatsController. Уровень
 // показа идёт значением адреса (?level=1|2|3) и по умолчанию первый, как в v2.
 $stats = new StatsController($config, $view, $sqlLog);
-$router->get('/statistics/{group}/{date}', [$stats, 'show']);
+$router->get('/statistics/{group}/{date}', [$stats, 'show'], Rights::VIEW);
 
+// Вход и выход (§5, решения 68–69). Права у них нет: с правом на вход не вошёл бы никто.
+// Выход — отдельный адрес, и он принимает и GET, и POST: «выход» в раскладке — ссылка, а форма
+// на будущее. Открытая форма входа вошедшего не выкидывает.
+$login = new LoginController($config, $view, $sqlLog);
+$router->get('/login', [$login, 'form']);
+$router->post('/login', [$login, 'login']);
+$router->get('/logout', [$login, 'logout']);
+$router->post('/logout', [$login, 'logout']);
+
+// Ответ «приложение живо»: без прав и без базы — этим адресом проверяют, что сайт отвечает,
+// в том числе когда база лежит.
 $router->get('/_ping', static function (): string {
     header('Content-Type: text/plain; charset=utf-8');
 
@@ -177,6 +201,45 @@ if ($match === null) {
 
     return;
 }
+
+// 7. Право маршрута (§5, решение 67). Проверка идёт за роутингом: право известно только что
+//    разобранному маршруту, а группа — из параметров пути. Соединение открывается здесь, а не
+//    раньше, потому что база нужна не всем: у главной, у входа и у ответа «приложение живо» права
+//    нет, и страница входа обязана работать тогда, когда базы нет вовсе, — иначе она не смогла бы
+//    сказать «ошибка при подключении к базе данных». Своё соединение контроллер открывает сам:
+//    на страницу их выходит два, и это цена того, что часть страниц обходится без базы.
+$user = null;
+
+if ($match->right !== null) {
+    $pdo = Connection::create((array) $config->get('db', []), $sqlLog);
+    $gate = new AuthGate(
+        new UserRepository(
+            $pdo,
+            (string) $config->get('auth.lookup_secret', ''),
+            (int) $config->get('auth.password_cost', 10),
+        ),
+        new GroupRepository($pdo),
+        $view,
+        url('/login'),
+    );
+
+    // Закрыта ли база на техобслуживание — точка входа спрашивает здесь: соединение уже открыто,
+    // а шлюз по своему устройству соединения не заводит, он работает с готовыми репозиториями.
+    // Признак уходит доводом, а правило остаётся в шлюзе (решение 68): закрытая база закрыта всем,
+    // кроме держателя «Техобслуживания».
+    $closed = (new MetaRepository($pdo))->maintenance();
+
+    if (!$gate->handle($match->right, $match->params, $closed)) {
+        return;
+    }
+
+    $user = $gate->user();
+}
+
+// Кто вошёл — в общие значения вида: раскладка печатает его имя, а контроллер дня по нему решает,
+// показывать ли ссылку правки. На страницах без права вошедшего никто не спрашивал, и там значение
+// пустое: главная и форма входа базы не касаются.
+$view->share('user', $user);
 
 $result = ($match->handler)($match->params);
 

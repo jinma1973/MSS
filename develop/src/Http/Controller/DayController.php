@@ -3,6 +3,8 @@ declare(strict_types=1);
 
 namespace App\Http\Controller;
 
+use App\Domain\Auth\Rights;
+use App\Domain\Auth\User;
 use App\Domain\Day\CalendarNames;
 use App\Domain\Day\DayDraft;
 use App\Domain\Day\DayInput;
@@ -110,7 +112,10 @@ final class DayController
             (new MetaRepository($pdo))->dates($instrument),
             self::monthFacts($days, $instrument),
             $settings->int('calendar.no_data_days'),
-            $settings->int('calendar.week_first_day')
+            $settings->int('calendar.week_first_day'),
+            // Ссылка на правку — дело права, а не показа: права спрашивает шлюз (AuthGate), и ответ
+            // на вопрос «этому можно?» берётся у него же, а не у базы второй раз.
+            $this->mayEdit()
         );
 
         // Календарь собирается отдельным шаблоном: он целиком помещается в строку и потому
@@ -243,7 +248,10 @@ final class DayController
             return;
         }
 
-        (new DayWriter($pdo))->write($instrument, $date, $draft, self::editor());
+        // Отметка о редакторе — вошедший: кто правит день, знает только вход (п. 19). Пусто бывает
+        // там, где контроллер звали без шлюза (прогон, выдуманные случаи), — тогда отметка пуста,
+        // и это значит «редактор неизвестен», а не «правки не было».
+        (new DayWriter($pdo))->write($instrument, $date, $draft, self::editor($this->viewer()));
 
         Flash::put('Информация сохранена в базе данных');
         self::redirect($dayUrl);
@@ -275,7 +283,7 @@ final class DayController
      *   state, stateWord              — состояние дня (DayState), слово — только у пустого дня;
      *   norm, paid                    — норма оплаты и признак «день оплачен»;
      *   comment, editor               — комментарий дня и строка о том, кто вносил данные;
-     *   editUrl                       — ссылка на форму правки дня;
+     *   editUrl                       — ссылка на форму правки дня; пусто, если права «Изменение» нет — тогда ссылки на экране нет вовсе
      *   rows                          — строки таблицы, уже готовые к печати;
      *   calendar                      — клетки месяца, nav — навигация календаря.
      *
@@ -285,6 +293,12 @@ final class DayController
      * @param array{ПерваяДата: string|null, ПоследняяДата: string|null}                      $bounds   границы учёта группы
      * @param callable(string, string): array<string, array{Дата: string, НормаОплаты: float|null, Строк: int}> $facts занятость месяца по диапазону
      *
+     * Последний довод — можно ли этому человеку править день (право «Изменение»): от него зависит,
+     * есть ли на экране ссылка на правку. По умолчанию «нельзя»: так экран отвечает и там, где права
+     * не спрашивали вовсе (прогон, выдуманные случаи), — и тогда он тот же, каким был до входа
+     * в систему, так что проверки, которые звали его раньше, остаются верными.
+     *
+     * @param bool  $canEdit можно ли править день
      * @return array<string, mixed>
      */
     public static function screenData(
@@ -297,7 +311,8 @@ final class DayController
         array $bounds,
         callable $facts,
         int $noDataDays,
-        int $weekFirstDay
+        int $weekFirstDay,
+        bool $canEdit = false
     ): array {
         $latin = (string) $group['Instrument'];
         $shown = $month ?? substr($date, 0, 7);
@@ -371,9 +386,11 @@ final class DayController
             'state' => $state,
             'stateWord' => DayState::screenLabel($state),
             'wordClass' => DayState::wordClass($state),
-            // Ссылка на правку показывается всем: системы прав ещё нет (шаг 7), а раздел закрыт
-            // шлюзом разработки — открыть его может только тот, кто знает пароль.
-            'editUrl' => self::dayUrl($latin, $date) . '/edit',
+            // Ссылка на правку — по праву «Изменение», как в v2 (§7; sql-layer/12, вопрос 6). Право
+            // спрашивает база на каждый запрос (решение 67), и шлюз уже спросил; здесь решается
+            // только показ. Пустая строка значит «нельзя»: без адреса ссылка не печатается вовсе,
+            // потому что `href=""` — это ссылка на ту же страницу, то есть ссылка в никуда.
+            'editUrl' => $canEdit ? self::dayUrl($latin, $date) . '/edit' : '',
             'norm' => $norm,
             'paid' => $paid,
             'comment' => (string) ($dayRow['Комментарий'] ?? ''),
@@ -754,25 +771,56 @@ final class DayController
     }
 
     /**
+     * Можно ли этому человеку править этот день: есть ли у него право «Изменение».
+     *
+     * Второго запроса здесь нет: вошедшего нашёл шлюз на этом же запросе и положил в общие значения
+     * вида, а он и есть тот, кто смотрит страницу. Пусто бывает там, где контроллер звали без шлюза
+     * (прогон, выдуманные случаи): права тогда не спрашивали, и ссылки на правку нет.
+     */
+    private function mayEdit(): bool
+    {
+        $user = $this->viewer();
+
+        return $user !== null && $user->can(Rights::EDIT);
+    }
+
+    /**
+     * Кто смотрит страницу или правит день, или `null`, если вход не спрашивали.
+     */
+    private function viewer(): ?User
+    {
+        $user = $this->view->shared('user');
+
+        return $user instanceof User ? $user : null;
+    }
+
+    /**
      * Кто вносит данные — то, что уедет отметкой о редакторе в три таблицы (sql-layer/10, п. 6).
      *
-     * Фамилия, имя и группа пусты: системы прав ещё нет (шаг 7), и выдумывать за человека имя
-     * нельзя — пустое значение и значит «редактор неизвестен», а строка о редакторе на экране дня
-     * такую отметку не показывает вовсе (editorLine). Адрес берётся из заголовка нашего сервера:
-     * `REMOTE_ADDR` — это адрес прокси, а не человека (architecture/01). Браузер приходит строкой
-     * `User-Agent` как есть; урезает её до длины колонки уже DayWriter.
+     * Фамилия, имя и группа берутся у вошедшего (п. 19): кто правит день, известно только входу,
+     * и в v2 отметку собирали так же — из вошедшего (`classDayUpdater`: `get_surname`, `get_name`,
+     * `get_instrument()->get_ru()`). Отметка — про человека, а не про день: у правящего стоит его
+     * группа, даже если он правит чужую (а такое бывает только у держателя «Техобслуживания»).
+     *
+     * Пусто бывает там, где контроллер звали без шлюза (прогон, выдуманные случаи): пустое значение
+     * и значит «редактор неизвестен», а строка о редакторе на экране дня такую отметку не показывает
+     * вовсе (editorLine). Выдумывать за человека имя нельзя.
+     *
+     * Адрес берётся из заголовка нашего сервера: `REMOTE_ADDR` — это адрес прокси, а не человека
+     * (architecture/01). Браузер приходит строкой `User-Agent` как есть; урезает её до длины колонки
+     * уже DayWriter.
      *
      * @return array{Фамилия: string, Имя: string, Инструмент: string, Адрес: string, Браузер: string}
      */
-    private static function editor(): array
+    private static function editor(?User $user): array
     {
         $address = $_SERVER['HTTP_X_REAL_IP'] ?? '';
         $browser = $_SERVER['HTTP_USER_AGENT'] ?? '';
 
         return [
-            'Фамилия' => '',
-            'Имя' => '',
-            'Инструмент' => '',
+            'Фамилия' => $user === null ? '' : $user->surname(),
+            'Имя' => $user === null ? '' : $user->name(),
+            'Инструмент' => $user === null ? '' : $user->group(),
             'Адрес' => is_string($address) ? trim($address) : '',
             'Браузер' => is_string($browser) ? trim($browser) : '',
         ];

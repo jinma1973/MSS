@@ -110,6 +110,7 @@ final class DayScreenChecks
     public static function run(CheckRunner $runner, ?PDO $pdo, Config $config): void
     {
         self::rowsOfDay($runner);
+        self::editLink($runner);
 
         // Клетки ищутся по датам: если сетка месяца построена неверно, нужной клетки просто нет.
         // Это одна ошибка, а не обвал всего прогона, поэтому случай ловится и печатается.
@@ -137,6 +138,44 @@ final class DayScreenChecks
         } catch (Throwable $e) {
             $runner->fail('Экран дня из базы', 'запрос не выполнен: ' . $e->getMessage());
         }
+    }
+
+    // ─── Ссылка на правку ────────────────────────────────────────────────────────
+
+    /**
+     * Ссылка на правку — по праву «Изменение».
+     *
+     * Здесь проверяется показ, а не право: право спрашивается у базы на каждый запрос (решение 67)
+     * и его держит шлюз (AuthGate), а экран дня отвечает только за то, что человек видит. В v2
+     * ссылка стояла у того же права (sql-layer/12, вопрос 6).
+     *
+     * Без права ссылки нет вовсе — не пустая ссылка, а никакой: `href=""` браузер понял бы как ссылку
+     * на ту же страницу, то есть как ссылку в никуда. Поэтому проверяются обе стороны: адрес в данных
+     * и то, напечатана ли по нему ссылка.
+     */
+    private static function editLink(CheckRunner $runner): void
+    {
+        $runner->group('Экран дня: ссылка на правку');
+
+        $address = self::address('/day/test_group/2026-12-08/edit');
+        $view = self::view();
+
+        $with = self::screen(self::sampleRows(), '2026-12-08', self::sampleDayRow(), canEdit: true);
+        $runner->assertSame($address, $with['editUrl'], 'с правом «Изменение» — адрес формы правки');
+        $runner->assertTrue(
+            str_contains(
+                self::flatten(self::render($view, $with)),
+                '<a href="' . $address . '">Редактировать</a>'
+            ),
+            'с правом «Изменение» ссылка напечатана'
+        );
+
+        $without = self::screen(self::sampleRows(), '2026-12-08', self::sampleDayRow());
+        $runner->assertSame('', $without['editUrl'], 'без права «Изменение» — ссылки нет');
+        $runner->assertTrue(
+            !str_contains(self::flatten(self::render($view, $without)), 'Редактировать'),
+            'без права «Изменение» ссылки на экране нет вовсе'
+        );
     }
 
     // ─── Таблица дня на выдуманных строках ───────────────────────────────────────
@@ -1002,6 +1041,7 @@ final class DayScreenChecks
      * @param list<array<string, mixed>>                                              $rows
      * @param array<string, mixed>|null                                               $dayRow
      * @param array<string, array{Дата: string, НормаОплаты: float|null, Строк: int}> $facts
+     * @param bool                                                                    $canEdit показывается ли ссылка на правку (право «Изменение»)
      * @param array{0: string, 1: string}|null                                        $range
      *
      * @return array<string, mixed>
@@ -1015,6 +1055,7 @@ final class DayScreenChecks
         ?string $firstDate = null,
         string $today = self::TODAY,
         int $weekFirstDay = self::WEEK_FIRST_DAY,
+        bool $canEdit = false,
         ?array &$range = null
     ): array {
         return DayController::screenData(
@@ -1027,7 +1068,8 @@ final class DayScreenChecks
             ['ПерваяДата' => $firstDate, 'ПоследняяДата' => null],
             self::factsCallback($facts, $range),
             self::NO_DATA_DAYS,
-            $weekFirstDay
+            $weekFirstDay,
+            $canEdit
         );
     }
 

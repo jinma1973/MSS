@@ -98,3 +98,16 @@ button, input, select, textarea {font-size: 12pt; font-family: Verdana}
 .sql_log_list li {margin-bottom: 0.3cm}
 .sql_log_ms {font-size: 9pt; font-family: monospace; color: #909090}
 .sql_log pre {margin: 0; font-size: 9pt; font-family: monospace; white-space: pre-wrap; word-break: break-word}
+/*
+ * Строка о вошедшем и счётчик до конца сессии — шапка страницы (каркас, views/layout.php).
+ *
+ * В v2 эта строка собиралась там же, но несла inline-стиль `float: right`; здесь то же место
+ * правилом: шапка одна на все страницы, и разметка не носит на себе оформление.
+ *
+ * Предупреждение о конце сессии показывает assets/app.js за пять минут до срока: пока оно не нужно,
+ * абзац спрятан атрибутом `hidden`, и правило `[hidden]` держит это и там, где оформление абзаца
+ * кто-нибудь перебьёт.
+ */
+.user .session {float: right}
+.session_warning {margin: 0.2cm 0}
+.session_warning[hidden] {display: none}

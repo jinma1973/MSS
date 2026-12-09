@@ -9,6 +9,10 @@ use RuntimeException;
  * Шаблоны — чистый PHP, без движка и без компиляции.
  * Шаблон рендерится в строку, затем подставляется в layout.
  * Экранирование выполняется в шаблоне через e().
+ *
+ * Часть общих значений известна только по ходу запроса — например, кто вошёл: это решает проверка
+ * прав, а вид собирается раньше неё. Поэтому общие значения можно дополнить (`share`) и прочитать
+ * (`shared`): раскладка берёт их как обычные переменные, а контроллер — тем же вызовом.
  */
 final class View
 {
@@ -18,8 +22,24 @@ final class View
     public function __construct(
         private readonly string $viewsDir,
         private readonly string $layout = 'layout.php',
-        private readonly array $globals = [],
+        private array $globals = [],
     ) {
+    }
+
+    /**
+     * Дополнить общие значения: их получат и шаблон страницы, и раскладка.
+     */
+    public function share(string $key, mixed $value): void
+    {
+        $this->globals[$key] = $value;
+    }
+
+    /**
+     * Общее значение по имени или `$default`, если такого не клали.
+     */
+    public function shared(string $key, mixed $default = null): mixed
+    {
+        return $this->globals[$key] ?? $default;
     }
 
     /**

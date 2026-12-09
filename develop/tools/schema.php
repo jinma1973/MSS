@@ -10,7 +10,8 @@
  * Что печатает на каждую таблицу:
  *   — сколько в ней строк (у InnoDB это оценка, а не пересчёт);
  *   — определение (`SHOW CREATE TABLE`) ровно так, как его отдаёт MariaDB, без переупаковки;
- *   — колонки по одной: тип, `NULL` или `NOT NULL`, значение по умолчанию, кодировка, `EXTRA`;
+ *   — колонки по одной: тип, `NULL` или `NOT NULL`, значение по умолчанию (в том виде, как его отдаёт
+ *     MariaDB: `NULL` — это умолчание «пусто», `'ОК'` — умолчание со значением), кодировка, `EXTRA`;
  *   — индексы: имя, уникальный или нет, колонки в порядке следования (длина префикса — в скобках).
  *
  * Случаи запуска:
@@ -53,9 +54,10 @@ $say = static function (string $line = ''): void {
     echo $line, "\n";
 };
 
-/** Добить слово пробелами до ширины: `mb_str_pad` появился только в PHP 8.3, а в консоли 8.2. */
+/** Добить слово пробелами до ширины: `mb_str_pad` появился только в PHP 8.3, а в консоли 8.2.
+ *  Пробел остаётся всегда: длинный тип иначе слипается со следующим словом. */
 $pad = static function (string $text, int $width): string {
-    return $text . str_repeat(' ', max(0, $width - mb_strlen($text)));
+    return $text . str_repeat(' ', max(1, $width - mb_strlen($text)));
 };
 
 $usage = static function (): string {
@@ -304,7 +306,7 @@ foreach ($targets as $table) {
         $extra = (string) ($column['EXTRA'] ?? '');
 
         $say('  ' . $pad($name, 18) . $pad($type, 16) . $pad($null, 9)
-            . 'по умолчанию: ' . ($default === null ? '—' : "'" . (string) $default . "'")
+            . 'по умолчанию: ' . ($default === null ? '—' : (string) $default)
             . ($collation === '' ? '' : ', ' . $collation)
             . ($extra === '' ? '' : ', ' . $extra));
     }

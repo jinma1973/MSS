@@ -6,9 +6,13 @@
  * @var string $appName
  * @var int $sessionIdle
  * @var string|null $title
+ * @var \App\Domain\Auth\User|null $user вошедший, каким его нашёл шлюз: точка входа кладёт его
+ *     в общие значения вида, и каркас печатает по нему строку о вошедшем. Пусто там, где право
+ *     не спрашивали, — на главной и на форме входа: тогда строки нет вовсе
  * @var \App\Infrastructure\Database\SqlLog|null $sqlLog счётчик запросов к базе (§16);
  *     приходит общим данным вида из точки входа, у остальных потребителей его нет
  */
+use App\Domain\Auth\User;
 use App\Infrastructure\Database\SqlLog;
 use App\Support\View\Format;
 ?>
@@ -22,6 +26,23 @@ use App\Support\View\Format;
 </head>
 <body data-session-idle="<?= (int) $sessionIdle ?>">
 <div class="wrap">
+<?php if (($user ?? null) instanceof User): ?>
+<?php
+// Строка о вошедшем — словами v2 (`create_user_line_html`): «Пользователь: ИМЯ ФАМИЛИЯ (ГРУППА)».
+// Порядок имени и фамилии взят оттуда, а не из User::fullName(): это подпись человека, а не
+// отметка о редакторе, которая пишется в базу наоборот («Фамилия Имя», sql-layer/10, п. 6).
+//
+// Счётчик до конца сессии ведёт assets/app.js: срок простоя приходит ему отсюда (data-session-idle),
+// ответ он печатает в #session-timer, а за пять минут до конца показывает #session-warning.
+// Без счётчика (JavaScript выключен) остаётся серверное правило: срок простоя кончился — страница
+// просит войти, потому что личность в сессии живёт ровно этот срок.
+?>
+<div class="user">Пользователь: <?= e($user->name() . ' ' . $user->surname()) ?> (<?= e($user->group()) ?>)
+<span class="session">до конца сессии <span id="session-timer">&mdash;</span>
+<a href="<?= e(url('/logout')) ?>">выход</a></span></div>
+<hr>
+<p class="session_warning" id="session-warning" hidden>Сессия заканчивается: если вы что-то заполнили, сохраните это сейчас — после окончания срока страница попросит войти заново.</p>
+<?php endif; ?>
 <?php // $content — уже собранная разметка шаблона, экранировать её нельзя ?>
 <?= $content ?>
 </div>

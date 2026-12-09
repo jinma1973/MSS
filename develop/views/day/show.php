@@ -8,7 +8,8 @@
  *
  * @var string $title
  * @var string $date
- * @var string $editUrl
+ * @var string $editUrl ссылка на форму правки; пусто, если права «Изменение» нет — тогда ссылки
+ *     на экране нет вовсе
  * @var string|null $stateWord
  * @var string|null $wordClass
  * @var float|null $norm
@@ -32,9 +33,12 @@ use App\Support\View\Format;
 <?php if (($flash ?? null) !== null): ?>
 <p class="success"><?= e((string) $flash) ?></p>
 <?php endif; ?>
-<?php // Ссылка на правку: страница есть, поэтому и ссылка есть (sql-layer/12, вопрос 6).
-// Показывается всем: системы прав ещё нет (шаг 7), а раздел закрыт шлюзом разработки ?>
+<?php // Ссылка на правку — по праву «Изменение», как в v2 (sql-layer/12, вопрос 6): экран получает
+// её готовой, а пустая значит «нельзя». Пустой адрес в ссылке не печатается никогда: `href=""`
+// браузер понял бы как ссылку на ту же страницу, то есть как ссылку в никуда ?>
+<?php if ($editUrl !== ''): ?>
 <p><a href="<?= e($editUrl) ?>">Редактировать</a></p>
+<?php endif; ?>
 <?php if ($rows === []): ?>
 <?php // Слово о состоянии печатается вместо таблицы — как в v2: либо таблица, либо слово ?>
 <p class="<?= e((string) $wordClass) ?>"><?= e((string) $stateWord) ?></p>

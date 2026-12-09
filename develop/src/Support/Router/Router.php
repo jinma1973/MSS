@@ -12,11 +12,15 @@ namespace App\Support\Router;
  *
  * Базовый путь отрезается от запроса, поэтому один и тот же код работает
  * и в /develop/, и в корне сайта. Первое совпадение выигрывает.
+ *
+ * У маршрута может быть право (§5). Роутер его только носит и отдаёт вместе с совпадением:
+ * кто вошёл и что ему можно — вопрос не сюда, а к проверке прав, которая идёт за роутингом.
+ * Поэтому право здесь слово, а не класс: роутеру незачем знать про права ничего, кроме названия.
  */
 final class Router
 {
     /**
-     * @var list<array{method: string, regex: string, handler: callable}>
+     * @var list<array{method: string, regex: string, handler: callable, right: string|null}>
      */
     private array $routes = [];
 
@@ -24,22 +28,32 @@ final class Router
     {
     }
 
-    public function get(string $pattern, callable $handler): void
+    /**
+     * @param string|null $right право маршрута (`Rights::VIEW` и прочие) или null, если права нет
+     */
+    public function get(string $pattern, callable $handler, ?string $right = null): void
     {
-        $this->add('GET', $pattern, $handler);
+        $this->add('GET', $pattern, $handler, $right);
     }
 
-    public function post(string $pattern, callable $handler): void
+    /**
+     * @param string|null $right право маршрута (`Rights::VIEW` и прочие) или null, если права нет
+     */
+    public function post(string $pattern, callable $handler, ?string $right = null): void
     {
-        $this->add('POST', $pattern, $handler);
+        $this->add('POST', $pattern, $handler, $right);
     }
 
-    public function add(string $method, string $pattern, callable $handler): void
+    /**
+     * @param string|null $right право маршрута (`Rights::VIEW` и прочие) или null, если права нет
+     */
+    public function add(string $method, string $pattern, callable $handler, ?string $right = null): void
     {
         $this->routes[] = [
             'method' => strtoupper($method),
             'regex' => self::compile($pattern),
             'handler' => $handler,
+            'right' => $right,
         ];
     }
 
@@ -67,7 +81,7 @@ final class Router
                 }
             }
 
-            return new RouteMatch($route['handler'], $params);
+            return new RouteMatch($route['handler'], $params, $route['right']);
         }
 
         return null;
