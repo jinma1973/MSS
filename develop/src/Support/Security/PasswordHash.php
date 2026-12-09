@@ -3,8 +3,6 @@ declare(strict_types=1);
 
 namespace App\Support\Security;
 
-use RuntimeException;
-
 /**
  * Пароли при входе: старый хэш v2, новый bcrypt и ключ поиска (architecture.md §10, решения 57–63).
  *
@@ -58,16 +56,15 @@ final class PasswordHash
 
     /**
      * Записать пароль в базу: bcrypt заданной стоимости.
+     *
+     * Ветки «не смог» здесь нет нарочно: с PHP 8.0 `password_hash` либо отдаёт строку, либо
+     * бросает `ValueError` на неизвестный способ, а стоимость мы сами держим в допустимых
+     * границах (`fitCost`). Проверка на `false` была бы мёртвой — и статический анализ это
+     * подтвердил (07.12.2026).
      */
     public static function hash(string $password, int $cost): string
     {
-        $hash = password_hash($password, PASSWORD_BCRYPT, ['cost' => self::fitCost($cost)]);
-
-        if (!is_string($hash)) {
-            throw new RuntimeException('bcrypt не смог захешировать пароль.');
-        }
-
-        return $hash;
+        return password_hash($password, PASSWORD_BCRYPT, ['cost' => self::fitCost($cost)]);
     }
 
     /**

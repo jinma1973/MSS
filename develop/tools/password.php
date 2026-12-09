@@ -189,9 +189,9 @@ if ($words === []) {
 }
 
 // ─── Выдача ──────────────────────────────────────────────────────────────────────
-$surname = $words[0] ?? '';
-$name = $words[1] ?? '';
-$instrument = $words[2] ?? '';
+$surname = $words[0];
+$name = $words[1];
+$instrument = $words[2];
 
 $user = $repository->byName($surname, $name, $instrument);
 
