@@ -10,6 +10,7 @@ use App\Tests\Support\CheckRunner;
 use DateTimeImmutable;
 use InvalidArgumentException;
 use PDO;
+use RuntimeException;
 use Throwable;
 
 /**
@@ -29,10 +30,16 @@ use Throwable;
  *
  * Группа и месяц выбираются по данным (решение 32), а не по названию: берётся группа с наибольшим
  * числом дней и её самый полный месяц. Если данных для сверки нет вовсе, случай пропускается
- * с причиной, а не считается пройденным.
+ * с причиной, а не считается пройденным. Чего не хватает именно случаю — группы без дней или
+ * занятости без строки дня, — проверка заводит сама и убирает за собой: выдуманная группа иначе
+ * попала бы в список групп на главной странице. Не завелось (не нашлось образца строки или
+ * человека) — случай пропускается с причиной, как раньше.
  */
 final class CalendarChecks
 {
+    /** Начало имени выдуманной группы: по нему же она потом и убирается. */
+    private const MARK = 'Автопроверка';
+
     public static function run(CheckRunner $runner, ?PDO $pdo): void
     {
         self::grid($runner);
@@ -408,15 +415,30 @@ final class CalendarChecks
             'SELECT Инструмент FROM Группы WHERE Инструмент NOT IN (SELECT Инструмент FROM Дни)'
             . ' ORDER BY Инструмент LIMIT 1'
         );
+        $madeGroup = false;
 
         if ($emptyGroup === 'NULL') {
-            $runner->skip('Календарь группы без дней', 'в базе нет группы без строк в Дни — случай не на чем проверить');
-        } else {
-            $runner->assertSame(
-                [],
-                $repository->calendar($emptyGroup, $from, $to),
-                'у группы без дней календарь пуст: состояний «вне учёта» нет ни у одной даты'
-            );
+            $emptyGroup = self::makeGroup($pdo);
+            $madeGroup = $emptyGroup !== 'NULL';
+        }
+
+        try {
+            if ($emptyGroup === 'NULL') {
+                $runner->skip(
+                    'Календарь группы без дней',
+                    'в базе нет группы без строк в Дни, и завести её не удалось: в таблице «Группы» нет ни одной строки-образца'
+                );
+            } else {
+                $runner->assertSame(
+                    [],
+                    $repository->calendar($emptyGroup, $from, $to),
+                    'у группы без дней календарь пуст: состояний «вне учёта» нет ни у одной даты'
+                );
+            }
+        } finally {
+            if ($madeGroup) {
+                self::dropGroup($pdo, $emptyGroup);
+            }
         }
 
         $runner->assertSame(
@@ -427,6 +449,8 @@ final class CalendarChecks
 
         // Занятость без строки в «Дни»: экран дня её не покажет (соединение с Дни), и календарь
         // не должен называть такой день рабочим — иначе состояния разойдутся снова, как в v2.
+        // Такой строки в копии может не быть — тогда её заводит сама проверка и убирает за собой.
+        $madeOrphan = self::makeOrphan($pdo, $from, $to);
         $orphans = self::count(
             $pdo,
             'SELECT COUNT(*) FROM Занятость z'
@@ -434,38 +458,50 @@ final class CalendarChecks
             . ' WHERE d.Дата IS NULL'
         );
 
-        if ($orphans === 0) {
-            $runner->skip(
-                'Занятость без строки дня',
-                'таких строк в базе нет: календарь и экран дня считают работу одинаково всегда'
+        try {
+            if ($orphans === 0) {
+                $runner->skip(
+                    'Занятость без строки дня',
+                    'таких строк в базе нет, и завести её не из чего: в проверяемом месяце нет пары'
+                    . ' «дата с занятостью — человек, у которого в этот день строки дня нет»'
+                );
+
+                return;
+            }
+
+            $orphan = self::first(
+                $pdo,
+                'SELECT z.Дата AS Дата, z.Инструмент AS Инструмент FROM Занятость z'
+                . ' LEFT JOIN Дни d ON d.Дата = z.Дата AND d.Инструмент = z.Инструмент'
+                . ' WHERE d.Дата IS NULL AND z.Дата BETWEEN ? AND ?'
+                . ' ORDER BY z.Дата LIMIT 1',
+                [$from, $to]
             );
 
-            return;
-        }
+            if ($orphan === []) {
+                $runner->skip(
+                    'Занятость без строки дня',
+                    'такие строки есть (' . $orphans . '), но ни одна не попала в проверяемый месяц:'
+                    . ' день с занятостью без строки в «Дни» рабочим не считается'
+                );
 
-        $orphanDate = self::text(
-            $pdo,
-            'SELECT z.Дата FROM Занятость z'
-            . ' LEFT JOIN Дни d ON d.Дата = z.Дата AND d.Инструмент = z.Инструмент'
-            . ' WHERE d.Дата IS NULL AND z.Дата BETWEEN ? AND ? LIMIT 1',
-            [$from, $to]
-        );
+                return;
+            }
 
-        if ($orphanDate === 'NULL') {
-            $runner->skip(
-                'Занятость без строки дня',
-                'такие строки есть (' . $orphans . '), но ни одна не попала в проверяемый месяц:'
-                . ' день с занятостью без строки в «Дни» рабочим не считается'
+            // Сверяется календарь той группы, чья это строка: у соседней группы свой календарь,
+            // и её ответ про чужую дату ничего не доказывает.
+            $orphanCalendar = $repository->calendar((string) $orphan['Инструмент'], $from, $to);
+
+            $runner->assertSame(
+                0,
+                $orphanCalendar[(string) $orphan['Дата']]['Строк'] ?? 0,
+                'день с занятостью без строки в «Дни» рабочим не считается: экран дня его не показывает'
             );
-
-            return;
+        } finally {
+            if ($madeOrphan !== []) {
+                self::dropOrphan($pdo, $madeOrphan);
+            }
         }
-
-        $runner->assertSame(
-            0,
-            $calendar[$orphanDate]['Строк'] ?? 0,
-            'день с занятостью без строки в «Дни» рабочим не считается: экран дня его не показывает'
-        );
     }
 
     /**
@@ -525,5 +561,154 @@ final class CalendarChecks
         $values = $statement->fetchAll(PDO::FETCH_COLUMN);
 
         return array_map(static fn (mixed $value): string => (string) $value, $values);
+    }
+
+    /**
+     * @param list<string> $params
+     *
+     * @return array<string, mixed>
+     */
+    private static function first(PDO $pdo, string $sql, array $params = []): array
+    {
+        $statement = $pdo->prepare($sql);
+        $statement->execute($params);
+
+        /** @var array<string, mixed>|false $row */
+        $row = $statement->fetch(PDO::FETCH_ASSOC);
+
+        return $row === false ? [] : $row;
+    }
+
+    // ── Выдуманные строки: только на время случая ────────────────────────────────────────────
+
+    /**
+     * Заводит группу без строк в «Дни» и отдаёт её имя — или `NULL`, если завести не из чего.
+     *
+     * Строка собирается по образцу настоящей: колонки берутся у самой базы, а не перечислены
+     * в проверке — иначе здесь завелась бы вторая копия схемы, которая стареет вместе с базой.
+     */
+    private static function makeGroup(PDO $pdo): string
+    {
+        $sample = self::first($pdo, 'SELECT * FROM Группы LIMIT 1');
+
+        if ($sample === []) {
+            return 'NULL';
+        }
+
+        $number = self::freeNumber($pdo);
+        $name = self::MARK . ' ' . $number;
+
+        $sample['Инструмент'] = $name;
+        $sample['Instrument'] = 'autocheck-' . $number;
+        $sample['Ирм'] = $name;
+
+        self::insert($pdo, 'Группы', $sample);
+
+        return $name;
+    }
+
+    private static function dropGroup(PDO $pdo, string $name): void
+    {
+        $statement = $pdo->prepare('DELETE FROM Группы WHERE Инструмент = ?');
+        $statement->execute([$name]);
+    }
+
+    /** Свободный номер для выдуманной группы: имя не должно совпасть с настоящим. */
+    private static function freeNumber(PDO $pdo): int
+    {
+        $taken = self::column($pdo, 'SELECT Инструмент FROM Группы WHERE Инструмент LIKE ?', [self::MARK . ' %']);
+
+        for ($number = 1; $number <= 1000; $number++) {
+            if (!in_array(self::MARK . ' ' . $number, $taken, true)) {
+                return $number;
+            }
+        }
+
+        throw new RuntimeException('нет свободного имени для выдуманной группы');
+    }
+
+    /**
+     * Заводит занятость без строки дня — на ней проверяется, что такой день рабочим не считается.
+     *
+     * Человек берётся настоящий и из своей же группы: подмена имени сделала бы случай недоказуемым
+     * — строка не считалась бы рабочей по чужой причине, и вопрос остался бы открытым. Отличается
+     * она одним: дня, в который она попала, в «Дни» нет.
+     *
+     * @return array{Дата: string, Фамилия: string, Имя: string, Инструмент: string}|array{}
+     */
+    private static function makeOrphan(PDO $pdo, string $from, string $to): array
+    {
+        $who = self::first(
+            $pdo,
+            'SELECT c.Дата AS Дата, m.Фамилия AS Фамилия, m.Имя AS Имя, m.Инструмент AS Инструмент'
+            . ' FROM (SELECT DISTINCT Дата FROM Занятость WHERE Дата BETWEEN ? AND ?) c'
+            . ' JOIN Музыканты m ON m.Учёт = 1'
+            . ' LEFT JOIN Дни d ON d.Дата = c.Дата AND d.Инструмент = m.Инструмент'
+            . ' LEFT JOIN Занятость z ON z.Дата = c.Дата AND z.Фамилия = m.Фамилия'
+            . ' AND z.Имя = m.Имя AND z.Инструмент = m.Инструмент'
+            . ' WHERE d.Дата IS NULL AND z.Дата IS NULL'
+            . ' ORDER BY c.Дата, m.Инструмент LIMIT 1',
+            [$from, $to]
+        );
+        $sample = self::first($pdo, 'SELECT * FROM Занятость LIMIT 1');
+
+        if ($who === [] || $sample === []) {
+            return [];
+        }
+
+        $orphan = [
+            'Дата' => (string) $who['Дата'],
+            'Фамилия' => (string) $who['Фамилия'],
+            'Имя' => (string) $who['Имя'],
+            'Инструмент' => (string) $who['Инструмент'],
+        ];
+
+        self::insert($pdo, 'Занятость', $orphan + $sample);
+
+        return $orphan;
+    }
+
+    /**
+     * @param array{Дата: string, Фамилия: string, Имя: string, Инструмент: string} $orphan
+     */
+    private static function dropOrphan(PDO $pdo, array $orphan): void
+    {
+        $statement = $pdo->prepare(
+            'DELETE FROM Занятость WHERE Дата = ? AND Фамилия = ? AND Имя = ? AND Инструмент = ?'
+        );
+        $statement->execute([$orphan['Дата'], $orphan['Фамилия'], $orphan['Имя'], $orphan['Инструмент']]);
+    }
+
+    /**
+     * Вставляет выдуманную строку по образцу: колонки берутся у самой базы, значение-счётчик
+     * не задаётся — его выдаёт база.
+     *
+     * @param array<string, mixed> $values
+     */
+    private static function insert(PDO $pdo, string $table, array $values): void
+    {
+        $values = array_diff_key($values, array_flip(self::counters($pdo, $table)));
+        $columns = array_keys($values);
+
+        $statement = $pdo->prepare(
+            'INSERT INTO ' . $table . ' (`' . implode('`, `', $columns) . '`) VALUES ('
+            . implode(', ', array_fill(0, count($columns), '?')) . ')'
+        );
+        $statement->execute(array_values($values));
+    }
+
+    /**
+     * Колонки-счётчики таблицы: их значение база выдаёт сама, в выдуманной строке их не задают.
+     *
+     * @return list<string>
+     */
+    private static function counters(PDO $pdo, string $table): array
+    {
+        return self::column(
+            $pdo,
+            'SELECT COLUMN_NAME AS Колонка FROM information_schema.COLUMNS'
+            . ' WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND EXTRA LIKE ?',
+            [$table, '%auto_increment%']
+        );
     }
 }

@@ -13,6 +13,7 @@ use App\Tests\Support\CheckRunner;
 use DateTimeImmutable;
 use InvalidArgumentException;
 use PDO;
+use RuntimeException;
 use Throwable;
 
 /**
@@ -61,6 +62,9 @@ final class SumScreenChecks
 
     /** Сколько расхождений показывать в списочных случаях: остальное только портит отчёт. */
     private const SHOWN_PROBLEMS = 5;
+
+    /** Начало имени выдуманной группы: по нему же она потом и убирается. */
+    private const MARK = 'Автопроверка';
 
     public static function run(CheckRunner $runner, ?PDO $pdo): void
     {
@@ -807,20 +811,37 @@ final class SumScreenChecks
         );
 
         // ── Группа без считаемых музыкантов ──
+        // Такой группы в копии может не быть — тогда её заводит сама проверка, на время случая.
         $emptyGroup = self::emptyGroup($pdo);
+        $made = null;
 
         if ($emptyGroup === null) {
-            $runner->skip('Пустая группа', 'в копии нет группы без считаемых музыкантов');
-
-            return;
+            $emptyGroup = self::makeEmptyGroup($pdo);
+            $made = $emptyGroup === null ? null : $emptyGroup['Инструмент'];
         }
 
-        $emptyData = self::databaseScreen($emptyGroup, [], 'table', [], $from, $to);
-        $runner->assertSame(true, $emptyData['empty'], 'пустая группа: «Нет данных»');
-        $runner->assertTrue(
-            str_contains(self::flatten(self::render(self::view(), $emptyData)), '<p class="no_data">Нет данных</p>'),
-            'пустая группа: слово «Нет данных» стоит на месте таблицы'
-        );
+        try {
+            if ($emptyGroup === null) {
+                $runner->skip(
+                    'Пустая группа',
+                    'в копии нет группы без считаемых музыкантов, и завести её не удалось:'
+                    . ' в таблице «Группы» нет ни одной строки-образца'
+                );
+
+                return;
+            }
+
+            $emptyData = self::databaseScreen($emptyGroup, [], 'table', [], $from, $to);
+            $runner->assertSame(true, $emptyData['empty'], 'пустая группа: «Нет данных»');
+            $runner->assertTrue(
+                str_contains(self::flatten(self::render(self::view(), $emptyData)), '<p class="no_data">Нет данных</p>'),
+                'пустая группа: слово «Нет данных» стоит на месте таблицы'
+            );
+        } finally {
+            if ($made !== null) {
+                self::dropGroup($pdo, $made);
+            }
+        }
     }
 
     // ─── Служебное ───────────────────────────────────────────────────────────
@@ -1224,6 +1245,111 @@ final class SumScreenChecks
             'Ирм' => (string) $row['Ирм'],
             'НормаОплаты' => $row['НормаОплаты'] === null ? null : (float) $row['НормаОплаты'],
         ];
+    }
+
+    /**
+     * Заводит группу без считаемых музыкантов и отдаёт её поля — или `null`, если завести не из чего.
+     *
+     * Строка собирается по образцу настоящей группы: колонки берутся у самой базы, а не перечислены
+     * в проверке — иначе здесь завелась бы вторая копия схемы, которая стареет вместе с базой.
+     * Имя своё, с номером: оно не должно совпасть ни с одной настоящей группой.
+     *
+     * @return array{Инструмент: string, Instrument: string, Ирм: string, НормаОплаты: float|null}|null
+     */
+    private static function makeEmptyGroup(PDO $pdo): ?array
+    {
+        $statement = $pdo->query('SELECT * FROM Группы LIMIT 1');
+
+        if ($statement === false) {
+            return null;
+        }
+
+        /** @var array<string, mixed>|false $sample */
+        $sample = $statement->fetch();
+
+        if ($sample === false) {
+            return null;
+        }
+
+        $number = self::freeNumber($pdo);
+        $name = self::MARK . ' ' . $number;
+
+        $sample['Инструмент'] = $name;
+        $sample['Instrument'] = 'autocheck-' . $number;
+        $sample['Ирм'] = $name;
+
+        self::insert($pdo, 'Группы', $sample);
+
+        return [
+            'Инструмент' => $name,
+            'Instrument' => 'autocheck-' . $number,
+            'Ирм' => $name,
+            'НормаОплаты' => $sample['НормаОплаты'] === null ? null : (float) $sample['НормаОплаты'],
+        ];
+    }
+
+    private static function dropGroup(PDO $pdo, string $name): void
+    {
+        $statement = $pdo->prepare('DELETE FROM Группы WHERE Инструмент = ?');
+        $statement->execute([$name]);
+    }
+
+    /** Свободный номер для выдуманной группы: имя не должно совпасть с настоящим. */
+    private static function freeNumber(PDO $pdo): int
+    {
+        $statement = $pdo->prepare('SELECT Инструмент FROM Группы WHERE Инструмент LIKE ?');
+        $statement->execute([self::MARK . ' %']);
+
+        /** @var array<int, mixed> $values */
+        $values = $statement->fetchAll(PDO::FETCH_COLUMN);
+        $taken = array_map(static fn (mixed $value): string => (string) $value, $values);
+
+        for ($number = 1; $number <= 1000; $number++) {
+            if (!in_array(self::MARK . ' ' . $number, $taken, true)) {
+                return $number;
+            }
+        }
+
+        throw new RuntimeException('нет свободного имени для выдуманной группы');
+    }
+
+    /**
+     * Вставляет выдуманную строку по образцу: колонки берутся у самой базы, значение-счётчик
+     * не задаётся — его выдаёт база.
+     *
+     * @param array<string, mixed> $values
+     */
+    private static function insert(PDO $pdo, string $table, array $values): void
+    {
+        $values = array_diff_key($values, array_flip(self::counters($pdo, $table)));
+        $columns = array_keys($values);
+
+        $statement = $pdo->prepare(
+            'INSERT INTO ' . $table . ' (`' . implode('`, `', $columns) . '`) VALUES ('
+            . implode(', ', array_fill(0, count($columns), '?')) . ')'
+        );
+        $statement->execute(array_values($values));
+    }
+
+    /**
+     * Колонки-счётчики таблицы: их значение база выдаёт сама, в выдуманной строке их не задают.
+     *
+     * @return list<string>
+     */
+    private static function counters(PDO $pdo, string $table): array
+    {
+        $statement = $pdo->prepare(
+            'SELECT COLUMN_NAME AS Колонка FROM information_schema.COLUMNS'
+            . ' WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND EXTRA LIKE ?'
+        );
+        $statement->execute([$table, '%auto_increment%']);
+
+        $columns = [];
+        foreach ($statement->fetchAll() as $row) {
+            $columns[] = (string) $row['Колонка'];
+        }
+
+        return $columns;
     }
 
     /**
