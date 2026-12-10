@@ -18,6 +18,7 @@ use InvalidArgumentException;
 use PDO;
 use PDOException;
 use Throwable;
+use ValueError;
 
 /**
  * Проверки входа, прав и сессии: пункты 8–16 плана (sql-layer/11), решения 57–69 записки §10.
@@ -253,8 +254,32 @@ final class AuthChecks
         $runner->assertTrue($hash !== PasswordHash::hash(self::PASSWORD, self::COST), 'две записи одного пароля разные: соль своя');
 
         // Стоимость приходит из настроек, а настройки правятся руками: границы держит сам класс.
-        $runner->assertSame(31, password_get_info(PasswordHash::hash(self::PASSWORD, 40))['options']['cost'], 'стоимость выше 31 — берётся 31');
+        // Нижняя граница проверяется делом — стоимость 4 считается мгновенно, — и та же функция
+        // прижимает оба конца, так что границы держатся одним правилом.
         $runner->assertSame(4, password_get_info(PasswordHash::hash(self::PASSWORD, 0))['options']['cost'], 'стоимость ниже 4 — берётся 4');
+        $runner->assertSame(4, password_get_info(PasswordHash::hash(self::PASSWORD, -9))['options']['cost'], 'стоимость с минусом — тоже 4');
+
+        // Значение ниже верхней границы проходит как есть — это видно по самой записи.
+        $runner->assertSame(12, password_get_info(PasswordHash::hash(self::PASSWORD, 12))['options']['cost'], 'стоимость ниже границы берётся как есть');
+
+        // А верхняя граница делом не проверяется, и это не лень: `password_hash` со стоимостью 31
+        // считался бы в два миллиона раз дольше стоимости 10 — больше суток. Так проверка и повисла
+        // 10.12.2026: прогон встал намертво ровно на этом месте. Стоимость 31 остаётся непроверенной
+        // в отчёте — с причиной, а не молча.
+        $runner->skip('Стоимость выше 31', 'стоимость 31 — это больше суток счёта: граница не проверяется делом, только чтением класса');
+
+        // Зато видно, почему граница нужна: PHP сам не принимает стоимость за границами, и без
+        // прижатия выдача пароля упала бы на настройках, поправленных руками.
+        $runner->assertThrows(
+            ValueError::class,
+            static fn (): string => password_hash(self::PASSWORD, PASSWORD_BCRYPT, ['cost' => 32]),
+            'PHP не принимает стоимость выше 31'
+        );
+        $runner->assertThrows(
+            ValueError::class,
+            static fn (): string => password_hash(self::PASSWORD, PASSWORD_BCRYPT, ['cost' => 3]),
+            'PHP не принимает стоимость ниже 4'
+        );
 
         // Перехэш: старый хэш и дешёвый bcrypt переписываются, свежий — нет (решение 58).
         $runner->assertSame(true, PasswordHash::needsRehash($old, self::COST), 'старый хэш переписывается');
