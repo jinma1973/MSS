@@ -31,7 +31,8 @@ return [
         'sql_time' => true,
         'sql_queries' => false,
     ],
-
+    
+    'app' => ['debug' => true],
     'dev' => [
         'gateway' => [
             // Пока пусто — раздел закрыт и просит настроить шлюз.
