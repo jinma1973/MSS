@@ -353,7 +353,11 @@ final class AuthChecks
         $runner->assertSame(self::BY_KEY, $user->name(), 'имя человека');
         $runner->assertSame(self::SURNAME . ' ' . self::BY_KEY, $user->fullName(), 'подпись человека — «Фамилия Имя»');
         $runner->assertSame('Скрипка', $user->group(), 'группа человека — своя');
-        $runner->assertSame($viewer, $user->rights(), 'права человека — те же, что прочитаны из строки');
+        // Сами объекты прав сравнивать нельзя: `assertSame` — это `===`, а два разных объекта
+        // одного класса им не равны; вдобавок прогонщик показывает значение через `(string)` и на
+        // объекте без `__toString` падает сам — страница проверок отвечала 500 вместо показа
+        // случая (10.12.2026). Сверяется то, что видно: перечень имён.
+        $runner->assertSame($viewer->names(), $user->rights()->names(), 'права человека — те же, что прочитаны из строки');
         $runner->assertSame(true, $user->can(Rights::VIEW), 'право спрашивается у человека');
         $runner->assertSame(false, $user->can(Rights::EDIT), 'и чужого права у него нет');
     }

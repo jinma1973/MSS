@@ -221,6 +221,12 @@ final class CheckRunner
         if (is_array($value)) {
             return json_encode($value, JSON_UNESCAPED_UNICODE) ?: 'массив';
         }
+        if (is_object($value)) {
+            // Именем класса, а не `(string)`: на объекте без `__toString` приведение — это `Error`,
+            // и страница проверок отвечала 500 вместо того, чтобы показать случай (10.12.2026).
+            // Проверка обязана краснеть, а не падать.
+            return $value::class;
+        }
 
         return (string) $value;
     }
