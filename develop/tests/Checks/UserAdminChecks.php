@@ -166,6 +166,16 @@ final class UserAdminChecks
             'И у второго человека отмечен его статус'
         );
 
+        // Порядок статусов задаёт база, а не вид: список печатается как пришёл. Подан он нарочно
+        // не по алфавиту («ОК» последним) — так и видно, что вид его не пересортировывает.
+        $okAt = strpos($html, '<option value="ОК"');
+        $sickAt = strpos($html, '<option value="На больничном"');
+
+        $runner->assertTrue(
+            $okAt !== false && $sickAt !== false && $okAt > $sickAt,
+            'Статусы напечатаны в том порядке, в каком пришли: вид их не пересортировывает'
+        );
+
         // Права, которых экран не выдаёт, — слово, а не галочка: иначе их бы выдавали нажимом.
         $runner->assertSame(2, substr_count($html, '<td>да</td>'), 'Права «Администрирование» и «Техобслуживание» — словами');
         $runner->assertSame(3, substr_count($html, '<td>нет</td>'), 'И их отсутствие — тоже словом');
@@ -615,7 +625,15 @@ final class UserAdminChecks
         $runner->assertTrue(in_array(self::OK, $statuses, true), 'Статус «ОК» в списке есть: его и пишет заведение');
         $runner->assertSame(count($statuses), count(array_unique($statuses)), 'Статусы в списке не повторяются');
         $runner->assertSame([], array_filter($statuses, static fn (string $status): bool => trim($status) === ''), 'Пустого статуса в списке нет');
-        $runner->assertSame(self::sorted($statuses), $statuses, 'Список идёт по алфавиту: порядок задаёт запрос, а не код');
+        // Порядок — из базы, и он не алфавитный: «ОК» идёт первым, потому что `Статус` объявлен
+        // перечислением, а `ORDER BY` по перечислению идёт по номеру значения, а не по буквам (§13,
+        // п. 34). Тот же список тем же порядком печатает форма правки дня, и расходиться им незачем.
+        // Поэтому сверяется состав, а не порядок: список — ровно содержимое таблицы «Статусы».
+        $runner->assertSame(
+            self::sorted(self::statusTable($pdo)),
+            self::sorted($statuses),
+            'Список статусов — содержимое таблицы «Статусы», а не выписанный в коде перечень'
+        );
     }
 
     /**
@@ -995,7 +1013,31 @@ final class UserAdminChecks
     }
 
     /**
-     * Список по алфавиту — для сверки с тем порядком, который задан запросом.
+     * Содержимое таблицы «Статусы» — то, откуда экран берёт список статусов.
+     *
+     * @return list<string>
+     */
+    private static function statusTable(PDO $pdo): array
+    {
+        $statement = $pdo->query('SELECT Статус FROM Статусы');
+
+        if ($statement === false) {
+            return [];
+        }
+
+        /** @var list<array<string, mixed>> $rows */
+        $rows = $statement->fetchAll();
+
+        $statuses = [];
+        foreach ($rows as $row) {
+            $statuses[] = (string) $row['Статус'];
+        }
+
+        return $statuses;
+    }
+
+    /**
+     * Список по алфавиту — чтобы сверять состав там, где порядок задаёт база, а не код.
      *
      * @param list<string> $statuses
      *
