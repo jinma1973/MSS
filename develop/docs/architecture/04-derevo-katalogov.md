@@ -25,24 +25,31 @@
       .htaccess              прямой доступ закрыт
       Http/Controller/       тонкие контроллеры: HealthController, TestsController, DayController (экран дня),
                              SumController (сумма за период: три вида), StatsController (экран
-                             статистики: уровень, столбцы, клетки, итоги)
-      Http/Middleware/       DevGateway — шлюз разработки
+                             статистики: уровень, столбцы, клетки, итоги), LoginController (вход
+                             и выход), SettingsUsersController («Музыканты группы»)
+      Http/Middleware/       DevGateway — шлюз разработки; AuthGate — право маршрута и охват
+                             группы (§5, решение 67)
       Infrastructure/Database/  Connection — PDO; SqlLog — счётчик запросов (текст и время),
                              TimedPdo и TimedStatement — то же соединение с секундомером (§16);
                              PointsSql — формула в SQL;
                              DayRepository — день на просмотр и на правку, календарь месяца;
-                             PeriodRepository — сумма за период; StatsRepository — матрица
-                             статистики; GroupRepository, MetaRepository, SettingsRepository —
-                             группы, границы учёта и настройки
+                             DayWriter — запись дня; PeriodRepository — сумма за период;
+                             StatsRepository — матрица статистики; GroupRepository, MetaRepository,
+                             SettingsRepository — группы, границы учёта и настройки;
+                             MusicianRepository — музыканты группы и статусы;
+                             UserRepository — строка входа: пароль, ключ поиска, права, журнал
       Support/View/          View.php, helpers.php (e(), url(), asset()), Format.php (числа на экране:
                              минуты, баллы, рубли, часы, миллисекунды подвала)
       Support/Date/          DateText — "это дата?" одним правилом для периода и для дня
       Support/Router/        Router.php, RouteMatch.php
       Support/Config/        Config.php — значения из файлов; Settings.php — настройки-правила:
                              значение из базы, умолчание из config.php, проверка границ (§16)
-      Support/Session/       Session.php
-      Support/Security/      Csrf.php
+      Support/Session/       Session.php; Identity.php — кто вошёл (фамилия, имя, группа);
+                             Flash.php — слово на один показ
+      Support/Security/      Csrf.php — отметка от подделки; PasswordHash.php — bcrypt, старый md5
+                             и ключ поиска пароля (§10)
       Application/  (дальше) сценарии
+      Domain/Auth/           Rights — четыре права и охват групп; User — кто вошёл
       Domain/Points/         PointsFormula — формула баллов, чистая функция
       Domain/Day/            MonthGrid — клетки месяца; DayState — состояние дня: одно правило
                              сразу для экрана дня и для клетки календаря; CalendarNames — названия
@@ -55,26 +62,34 @@
       .htaccess              прямой доступ закрыт
       layout.php             каркас страницы: меню, подвал, показ запросов (§16)
       health.php  tests.php
-      day/                   экран дня: show.php (день), calendar.php (месяц)
+      login/                 form.php — форма входа
+      day/                   экран дня: show.php (день), calendar.php (месяц), edit.php (форма правки)
       sum/                   экран суммы: show.php (таблица, дни и часы, слова), diagram.php (картинка)
       statistics/            экран статистики: show.php (блоки столбцов, клетки, итоги)
-      errors/  gateway/
-      (дальше) corrections/  history/  settings/
+      settings/              users.php — «Музыканты группы» (дальше: groups.php, group.php, params.php,
+                             maintenance.php)
+      errors/                отказ 403, «не найдено» 404, ошибка 500
+      gateway/               шлюз разработки: form.php, denied.php, not-configured.php
+      (дальше) corrections/  history/
     tests/
       .htaccess              прямой доступ к tests/ закрыт
       Checks/                случаи: PointsChecks (формула и согласие PHP↔SQL),
-                             DayChecks (день из базы), PeriodChecks, StatsChecks,
-                             GroupChecks, MetaChecks, SettingsChecks, CalendarChecks
-                             (сетка месяца, состояние дня, календарь в базе),
-                             DayScreenChecks (экран дня: строки таблицы, календарь, разметка),
-                             SumScreenChecks (сумма за период: период в адресе, цвет, диаграмма,
-                             вид, что напечатано, разметка, тот же экран на копии),
-                             StatisticsChecks и StatisticsChecks_Helpers (экран статистики: уровень
-                             из адреса, блоки и частичные итоги, клетки, разметка),
+                             DayChecks (день из базы), DayScreenChecks (экран дня: строки таблицы,
+                             календарь, разметка), DayEditChecks и DaySaveChecks (форма правки
+                             и запись дня), PeriodChecks, SumScreenChecks (сумма за период:
+                             период в адресе, цвет, диаграмма, вид, что напечатано, разметка,
+                             тот же экран на копии), StatsChecks, StatisticsChecks
+                             и StatisticsChecks_Helpers (экран статистики: уровень из адреса,
+                             блоки и частичные итоги, клетки, разметка), CalendarChecks (сетка
+                             месяца, состояние дня, календарь в базе), GroupChecks, MetaChecks,
+                             SettingsChecks, HealthChecks (главная: ссылки групп), AuthChecks
+                             (вход, права, сессия), UserAdminChecks («Музыканты группы»),
                              SqlLogChecks (подвал: выключатели, счёт, разметка, соединение)
       Support/               CheckRunner — прогон без зависимостей
       run.php                консольный прогон (CLI PHP по SSH)
       progon.sh              тот же прогон целиком (PHPStan и случаи) короткой командой
+    tools/                   password.php — выдача пароля из консоли (удаляется вместе с админ-экранами);
+                             schema.php и schema.sh — чтение схемы базы
     docs/                    эта записка
       00-nachalo-raboty.md   точка входа: что читать, правила, команды, где мы сейчас
       architecture.md        оглавление разделов 1–17

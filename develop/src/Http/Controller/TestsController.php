@@ -23,6 +23,7 @@ use App\Tests\Checks\SqlLogChecks;
 use App\Tests\Checks\StatsChecks;
 use App\Tests\Checks\StatisticsChecks;
 use App\Tests\Checks\SumScreenChecks;
+use App\Tests\Checks\UserAdminChecks;
 use App\Tests\Support\CheckRunner;
 use Throwable;
 
@@ -97,6 +98,9 @@ final class TestsController
         // Вход, права и сессия — после экранов: случаи заводят выдуманных музыкантов в копии базы
         // и убирают за собой, а экраны считают музыкантов и дни, и чужих строк им видеть не надо.
         AuthChecks::run($runner, $pdo);
+        // Экран «Музыканты группы» — после входа: он открывается правом «Администрирование»,
+        // а случаи заводят своих выдуманных людей и убирают их за собой.
+        UserAdminChecks::run($runner, $pdo);
         // Счётчик запросов — последним: он проверяет и каркас, и само соединение, то есть то,
         // на чём стоят все предыдущие проверки.
         SqlLogChecks::run($runner, $pdo, $db);

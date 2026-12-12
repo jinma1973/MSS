@@ -1,0 +1,1042 @@
+<?php
+declare(strict_types=1);
+
+namespace App\Tests\Checks;
+
+use App\Http\Controller\SettingsUsersController;
+use App\Infrastructure\Database\GroupRepository;
+use App\Infrastructure\Database\MusicianRepository;
+use App\Support\Security\PasswordHash;
+use App\Support\View\View;
+use App\Tests\Support\CheckRunner;
+use PDO;
+use Throwable;
+
+/**
+ * Случаи экрана «Музыканты группы» (`/settings/users`) — первого административного экрана.
+ *
+ * Проверяется двумя сторонами, и обе настоящие:
+ *
+ *   - **разметка** собирается настоящим `View` из того же `screenData`, что и на сайте; строки
+ *     для неё выдуманы. Так проверяется то, что видит человек: что у каждой строки своя форма
+ *     и свой ключ человека, что у своей строки нет кнопки «убрать» (иначе группа осталась бы без
+ *     хозяина: право читается из базы на каждом запросе, решение 67), что «Администрирование»
+ *     и «Техобслуживание» показаны словом, а не галочкой (§16), и что признак пароля — слово
+ *     «задан», а не сам пароль;
+ *   - **чтение и запись** проверяются на живой базе выдуманными строками: три человека с
+ *     выдуманной фамилией, которых проверка заводит и убирает сама (решение 70).
+ *
+ * Строки выдуманы не для красоты: проверка идёт на копии рабочей базы, и трогать чужие строки
+ * ей нельзя. Поэтому у каждого выдуманного человека в отчестве стоит метка проверки, а у чужих
+ * людей этой фамилии — та же фамилия без метки: увидев такие, проверка не делает ничего и
+ * пропускается с причиной (решение 71 — старые строки не удаляются).
+ *
+ * Чего здесь нет и почему: писателя дня (`Занятость`) проверка заводит копией строки из копии,
+ * а не через `DayWriter`: проверяется не запись дня, а отказ базы убрать человека с записями
+ * (`ON DELETE RESTRICT`, §9). Если в копии «Занятость» пуста, случай пропускается с причиной —
+ * выдумывать день со всеми его нормами значило бы проверять не то.
+ */
+final class UserAdminChecks
+{
+    /**
+     * Выдуманная фамилия: по ней проверка находит свои строки и убирает их за собой.
+     * Фамилии нет среди людей копии (§9) — значит, и задеть чужое ею нечем.
+     */
+    private const SURNAME = 'Цехадминкин';
+
+    /**
+     * Метка в отчестве. Строка без метки с этой фамилией — чужая: у настоящего человека отчество
+     * (или его пустое место) от проверки не отличается, поэтому метка и стоит: она и есть признак
+     * «это моя строка».
+     */
+    private const MARK = 'Автопроверка';
+
+    /** Секрет ключа поиска и стоимость bcrypt — свои: чужой ключ поиска нашей строке не подойдёт. */
+    private const SECRET = 'секрет-проверки-админа';
+    private const COST = 10;
+
+    /** Пароль выдуманного человека: в базе от него остаётся только bcrypt. */
+    private const PASSWORD = 'Пароль4';
+
+    /** Статус, который экран пишет новому человеку: он есть в таблице «Статусы». */
+    private const OK = 'ОК';
+
+    /** Отметка формы: у выдуманной страницы своя, настоящая здесь не нужна. */
+    private const CSRF = 'отметка-проверки';
+
+    /** Имя группы для выдуманной разметки: с базой оно не связано. */
+    private const GROUP = 'Альт';
+
+    /** Имена выдуманных людей: у каждого своя беда в строке. */
+    private const WITH_PASSWORD = 'Авксентий';   // пароль задан, в группе администратор
+    private const WITHOUT_PASSWORD = 'Авдей';    // пароль пустой строкой, техобслуживание
+    private const ADDED = 'Агафон';              // заводится экраном
+
+    /** День выдуманной записи о работе: далёкое прошлое, как у дней в проверках дня. */
+    private const EMPLOYMENT_DATE = '1899-12-29';
+
+    /**
+     * Все случаи захода.
+     */
+    public static function run(CheckRunner $runner, ?PDO $pdo): void
+    {
+        try {
+            self::markup($runner);
+        } catch (Throwable $e) {
+            // Разметка не зависит ни от базы, ни от настроек: сломаться здесь может только шаблон.
+            $runner->group('Экран «Музыканты»: разметка');
+            $runner->fail('Разметка экрана', 'разметка не собрана: ' . $e->getMessage());
+        }
+
+        if ($pdo === null) {
+            self::skipAll($runner, 'нет соединения с базой');
+
+            return;
+        }
+
+        try {
+            self::base($runner, $pdo);
+        } catch (Throwable $e) {
+            $runner->group('Экран «Музыканты»: строки группы');
+            $runner->fail('Строки группы', 'не проверено: ' . $e->getMessage());
+        }
+    }
+
+    /**
+     * Разметка — то, что видит человек, — на выдуманных строках.
+     */
+    private static function markup(CheckRunner $runner): void
+    {
+        $runner->group('Экран «Музыканты»: разметка');
+
+        $html = self::html(self::markupRows(), ['В отпуске', 'На больничном', 'ОК'], null, [], [
+            'Фамилия' => 'Иванов',
+            'Имя' => 'Иван',
+        ]);
+
+        $address = url('/settings/users');
+
+        $runner->assertTrue(
+            str_contains($html, '<span class="h">Музыканты группы «' . self::GROUP . '»</span>'),
+            'Заголовок называет группу'
+        );
+        $runner->assertTrue(
+            str_contains($html, '<form method="post" action="' . $address . '">'),
+            'Форма заведения человека отправляется на этот же адрес'
+        );
+        $runner->assertTrue(str_contains($html, 'name="add_surname"'), 'В форме заведения есть фамилия');
+        $runner->assertTrue(str_contains($html, 'name="add_name"'), 'В форме заведения есть имя');
+        $runner->assertTrue(str_contains($html, 'value="add"'), 'Кнопка заведения названа словом «add»');
+        $runner->assertTrue(
+            str_contains($html, '<input name="_csrf" type="hidden" value="' . self::CSRF . '">'),
+            'Форма заведения приходит с отметкой страницы: без неё запрос не разбирается (§10)'
+        );
+
+        // Строк две — и форм у них две, каждая со своим ключом человека: кнопки одной строки
+        // не должны отправлять поля другой.
+        $runner->assertSame(2, substr_count($html, 'value="save"'), 'Кнопка «Сохранить» — у каждой строки');
+        $runner->assertSame(2, substr_count($html, 'value="password"'), 'Кнопка пароля — у каждой строки');
+        $runner->assertTrue(str_contains($html, '<form id="u0" method="post" action="' . $address . '">'), 'У первой строки своя форма');
+        $runner->assertTrue(str_contains($html, '<form id="u1" method="post" action="' . $address . '">'), 'У второй строки своя форма');
+        $runner->assertTrue(str_contains($html, 'name="key_surname" type="hidden" value="Петров"'), 'Ключ человека уезжает скрытым полем');
+        $runner->assertTrue(str_contains($html, 'name="key_name" type="hidden" value="Пётр"'), 'Ключ человека уезжает скрытым полем — и имя');
+
+        // Себя из группы не убирают: право читается из базы на каждом запросе, вернуть его некому.
+        $runner->assertSame(1, substr_count($html, 'value="remove"'), 'Кнопка «убрать» есть только у чужой строки');
+        $runner->assertSame(1, substr_count($html, 'это вы'), 'Своя строка помечена');
+        $runner->assertTrue(
+            str_contains($html, 'value="remove">Убрать из группы</button>'),
+            'Кнопка «убрать» — внутри формы строки, а не рядом с ней'
+        );
+
+        // Поля строки — те, что пишет MusicianRepository::save, и ни одного больше.
+        foreach (['surname', 'name', 'patronymic', 'status', 'email', 'phone', 'account', 'view', 'edit'] as $field) {
+            $runner->assertTrue(str_contains($html, 'name="' . $field . '"'), 'Поле строки «' . $field . '» на экране');
+        }
+        $runner->assertTrue(!str_contains($html, 'name="admin"'), 'Галочки «Администрирование» нет: право не выдаётся этим экраном');
+        $runner->assertTrue(!str_contains($html, 'name="service"'), 'Галочки «Техобслуживание» нет: право не выдаётся этим экраном');
+        $runner->assertTrue(!str_contains($html, 'ПарольПоиск'), 'Ключ поиска пароля не печатается нигде (§10)');
+
+        $runner->assertTrue(
+            str_contains($html, '<option value="ОК" selected>ОК</option>'),
+            'Статус человека отмечен в списке статусов'
+        );
+        $runner->assertTrue(
+            str_contains($html, '<option value="В отпуске" selected>В отпуске</option>'),
+            'И у второго человека отмечен его статус'
+        );
+
+        // Права, которых экран не выдаёт, — слово, а не галочка: иначе их бы выдавали нажимом.
+        $runner->assertSame(2, substr_count($html, '<td>да</td>'), 'Права «Администрирование» и «Техобслуживание» — словами');
+        $runner->assertSame(3, substr_count($html, '<td>нет</td>'), 'И их отсутствие — тоже словом');
+        $runner->assertSame(1, substr_count($html, '<td>задан</td>'), 'Признак пароля — слово «задан», а не сам пароль');
+        $runner->assertTrue(str_contains($html, 'Заменить пароль'), 'У кого пароль есть — кнопка «Заменить»');
+        $runner->assertTrue(str_contains($html, 'Выдать пароль'), 'У кого пароля нет — кнопка «Выдать»');
+
+        // Слово о сделанном — одно и на успех, и на отказ; отказ тоже виден человеку.
+        $withWords = self::html(self::markupRows(), ['ОК'], 'Пароль выдан — Цех4.', ['Не сохранено: занято имя.'], [
+            'Фамилия' => 'Иванов',
+            'Имя' => 'Иван',
+        ]);
+        $runner->assertTrue(str_contains($withWords, '<p class="success">Пароль выдан — Цех4.</p>'), 'Слово о сделанном видно');
+        $runner->assertTrue(str_contains($withWords, '<p class="error">Не сохранено: занято имя.</p>'), 'Отказ виден на экране');
+
+        // Всё, что пришло снаружи, уезжает в разметку экранированным: и слово, и строка человека.
+        $escaped = self::html([[
+            'Фамилия' => '<b>Фамилия</b>', 'Имя' => 'Имя', 'Отчество' => '', 'Статус' => 'ОК',
+            'Учёт' => 0, 'Email' => '', 'Телефон' => '', 'Просмотр' => 0, 'Изменение' => 0,
+            'Администрирование' => 0, 'Техобслуживание' => 0, 'ПарольЗадан' => false,
+        ]], ['ОК'], '<i>злое слово</i>', ['<i>ошибка</i>'], ['Фамилия' => 'Никто', 'Имя' => 'Никто']);
+        $runner->assertTrue(str_contains($escaped, 'value="&lt;b&gt;Фамилия&lt;/b&gt;"'), 'Строка человека уезжает экранированной');
+        $runner->assertTrue(str_contains($escaped, '&lt;i&gt;злое слово&lt;/i&gt;'), 'И слово — тоже');
+        $runner->assertTrue(str_contains($escaped, '&lt;i&gt;ошибка&lt;/i&gt;'), 'И отказ — тоже');
+        $runner->assertTrue(!str_contains($escaped, '<i>злое слово</i>'), 'Разметки в слове не остаётся');
+
+        // Пустая группа: таблицы нет вовсе, и это сказано словами.
+        $empty = self::html([], ['ОК'], null, [], ['Фамилия' => 'Иванов', 'Имя' => 'Иван']);
+        $runner->assertTrue(str_contains($empty, 'В группе «' . self::GROUP . '» пока никого нет.'), 'Пустая группа названа словом');
+        $runner->assertTrue(!str_contains($empty, '<table'), 'Пустой таблицы на экране нет');
+        $runner->assertTrue(!str_contains($empty, 'value="remove"'), 'И убирать некого');
+    }
+
+    /**
+     * Выдуманные строки для разметки: Иванов — тот, кто смотрит на экран, Петров — чужой.
+     *
+     * @return list<array{Фамилия: string, Имя: string, Отчество: string, Статус: string, Учёт: int,
+     *                    Email: string, Телефон: string, Просмотр: int, Изменение: int,
+     *                    Администрирование: int, Техобслуживание: int, ПарольЗадан: bool}>
+     */
+    private static function markupRows(): array
+    {
+        return [
+            [
+                'Фамилия' => 'Иванов', 'Имя' => 'Иван', 'Отчество' => 'Иванович', 'Статус' => self::OK,
+                'Учёт' => 1, 'Email' => '', 'Телефон' => '', 'Просмотр' => 1, 'Изменение' => 0,
+                'Администрирование' => 1, 'Техобслуживание' => 0, 'ПарольЗадан' => true,
+            ],
+            [
+                'Фамилия' => 'Петров', 'Имя' => 'Пётр', 'Отчество' => '', 'Статус' => 'В отпуске',
+                'Учёт' => 0, 'Email' => 'petrov@example.com', 'Телефон' => '8 000 000-00-00',
+                'Просмотр' => 0, 'Изменение' => 1, 'Администрирование' => 0, 'Техобслуживание' => 1,
+                'ПарольЗадан' => false,
+            ],
+        ];
+    }
+
+    /**
+     * Разметка экрана — ровно так, как её собирает сам контроллер.
+     *
+     * @param list<array{Фамилия: string, Имя: string, Отчество: string, Статус: string, Учёт: int,
+     *                   Email: string, Телефон: string, Просмотр: int, Изменение: int,
+     *                   Администрирование: int, Техобслуживание: int, ПарольЗадан: bool}> $rows
+     * @param list<string> $statuses
+     * @param list<string> $errors
+     * @param array{Фамилия: string, Имя: string} $me
+     */
+    private static function html(
+        array $rows,
+        array $statuses,
+        ?string $flash,
+        array $errors,
+        array $me,
+    ): string {
+        $view = new View(dirname(__DIR__, 2) . '/views', 'layout.php', []);
+
+        return $view->renderPartial('settings/users.php', SettingsUsersController::screenData(
+            self::GROUP,
+            $rows,
+            $statuses,
+            $flash,
+            $errors,
+            $me,
+        ) + ['csrf' => self::CSRF]);
+    }
+
+    /**
+     * Проверки на живой базе: выдуманные строки, свои чтения и записи, уборка за собой.
+     */
+    private static function base(CheckRunner $runner, PDO $pdo): void
+    {
+        $groups = (new GroupRepository($pdo))->all();
+
+        if ($groups === []) {
+            self::skipAll($runner, 'в копии нет ни одной группы — выдуманного человека не к чему отнести');
+
+            return;
+        }
+
+        $sample = self::sample($pdo);
+
+        if ($sample === null) {
+            self::skipAll($runner, 'таблица «Музыканты» пуста — образца для выдуманной строки нет');
+
+            return;
+        }
+
+        $group = (string) $groups[0]['Инструмент'];
+
+        // Сначала чужие строки с нашей фамилией: увидев такую, проверка не трогает ничего —
+        // ни своей уборки, ни заведения. Уборка за прошлым прогоном идёт уже после этого
+        // и только тогда, когда чужих строк нет.
+        if (self::strangers($pdo) > 0) {
+            self::skipAll($runner, 'в копии есть человек с фамилией «' . self::SURNAME
+                . '» без метки проверки — его строки проверка не трогает');
+
+            return;
+        }
+
+        self::clear($pdo, $group);
+
+        try {
+            self::people($pdo, $sample, $group);
+        } catch (Throwable $e) {
+            self::skipAll($runner, 'выдуманные строки не завелись: ' . $e->getMessage());
+            self::clear($pdo, $group);
+
+            return;
+        }
+
+        try {
+            self::attempt($runner, 'Заведение человека', static function () use ($runner, $pdo, $group): void {
+                self::added($runner, $pdo, $group);
+            });
+            self::attempt($runner, 'Строки группы', static function () use ($runner, $pdo, $group): void {
+                self::listed($runner, $pdo, $group);
+            });
+            self::attempt($runner, 'Сохранение строки', static function () use ($runner, $pdo, $group): void {
+                self::saved($runner, $pdo, $group);
+            });
+            self::attempt($runner, 'Удаление человека', static function () use ($runner, $pdo, $group): void {
+                self::removed($runner, $pdo, $group);
+            });
+            self::attempt($runner, 'Список статусов', static function () use ($runner, $pdo): void {
+                self::statuses($runner, $pdo);
+            });
+        } finally {
+            // Уборка — в finally: решение 70. Даже упав, проверка не оставляет за собой людей.
+            self::clear($pdo, $group);
+        }
+    }
+
+    /**
+     * Заведение человека: умолчания строки и отказ завести второго такого же.
+     */
+    private static function added(CheckRunner $runner, PDO $pdo, string $group): void
+    {
+        $runner->group('Экран «Музыканты»: заведение человека');
+
+        $musicians = new MusicianRepository($pdo);
+
+        $runner->assertSame(true, $musicians->add($group, self::SURNAME, self::ADDED), 'Новый человек заводится');
+        $runner->assertSame(
+            false,
+            $musicians->add($group, self::SURNAME, self::ADDED),
+            'Второй раз тот же человек не заводится: ключ карточки — фамилия, имя и группа'
+        );
+
+        $row = self::raw($pdo, $group, self::ADDED);
+
+        if ($row === null) {
+            $runner->fail('Заведение человека', 'заведённого человека в базе нет');
+
+            return;
+        }
+
+        $runner->assertSame(1, self::count($pdo, $group, self::ADDED), 'Строка в базе ровно одна');
+        $runner->assertSame(self::OK, (string) $row['Статус'], 'Статус нового — «ОК»');
+        $runner->assertSame(1, (int) $row['Учёт'], 'Новый человек считается в среднем');
+        $runner->assertSame(1, (int) $row['Просмотр'], '«Просмотр» новому выдан сразу: иначе он не увидит ничего');
+        $runner->assertSame(0, (int) $row['Изменение'], '«Изменение» новому не выдано — его выдают галочкой');
+        $runner->assertSame(0, (int) $row['Администрирование'], '«Администрирование» не выдано: этого права у экрана нет (§16)');
+        $runner->assertSame(0, (int) $row['Техобслуживание'], '«Техобслуживание» не выдано: и этого права у экрана нет (§16)');
+        $runner->assertSame(1, (int) $row['Отображение'], 'Флаг «Отображение» выставлен: строку не потеряет работающая v2');
+        $runner->assertSame('', (string) $row['Отчество'], 'Отчества у нового нет');
+        $runner->assertSame('', (string) $row['Email'], 'Почты у нового нет');
+        $runner->assertSame('', (string) $row['Телефон'], 'Телефона у нового нет');
+        $runner->assertSame(null, $row['Пароль'], 'Пароля у нового нет: человек входит только после выдачи');
+        $runner->assertSame(null, $row['ПарольПоиск'], 'И ключа поиска у него нет');
+
+        // Строка заведения сразу помечается меткой: иначе прерванный прогон оставил бы строку,
+        // которую следующая проверка приняла бы за чужую и отказалась бы убирать.
+        $runner->assertSame(true, $musicians->save($group, self::SURNAME, self::ADDED, [
+            'Фамилия' => self::SURNAME,
+            'Имя' => self::ADDED,
+            'Отчество' => self::MARK,
+            'Статус' => self::OK,
+            'Учёт' => 1,
+            'Email' => '',
+            'Телефон' => '',
+            'Просмотр' => 1,
+            'Изменение' => 0,
+        ]), 'Сразу после заведения строка помечена меткой проверки');
+    }
+
+    /**
+     * Чтение строк группы: экран видит и права, и контакты, и признак пароля — и только свою группу.
+     */
+    private static function listed(CheckRunner $runner, PDO $pdo, string $group): void
+    {
+        $runner->group('Экран «Музыканты»: строки группы');
+
+        $musicians = new MusicianRepository($pdo);
+        $rows = $musicians->forAdmin($group);
+
+        $runner->assertSame(
+            self::names($musicians->all($group)),
+            self::names($rows),
+            'Порядок строк — тот же, что у формы дня: по фамилии и имени'
+        );
+
+        $added = self::find($rows, self::ADDED);
+
+        $runner->assertTrue($added !== null, 'Заведённый человек виден экрану');
+
+        if ($added !== null) {
+            $runner->assertSame(self::MARK, $added['Отчество'], 'Отчество читается из базы');
+            $runner->assertSame(self::OK, $added['Статус'], 'Статус читается из карточки');
+            $runner->assertSame(1, $added['Учёт'], 'Флаг «Учёт» читается');
+            $runner->assertSame(1, $added['Просмотр'], 'Право «Просмотр» читается');
+            $runner->assertSame(0, $added['Изменение'], 'Право «Изменение» читается');
+            $runner->assertSame(false, $added['ПарольЗадан'], 'Пароля у заведённого нет — и это видно');
+        }
+
+        $withPassword = self::find($rows, self::WITH_PASSWORD);
+
+        $runner->assertTrue($withPassword !== null, 'Человек с паролем виден экрану');
+
+        if ($withPassword !== null) {
+            $runner->assertSame(true, $withPassword['ПарольЗадан'], 'У кого пароль есть — признак «задан»');
+            $runner->assertSame('почта@example.com', $withPassword['Email'], 'Почта читается');
+            $runner->assertSame('+7 000 000-00-00', $withPassword['Телефон'], 'Телефон читается');
+            $runner->assertSame(1, $withPassword['Администрирование'], 'Право «Администрирование» видно: это для сведения, не для правки');
+            $runner->assertSame(0, $withPassword['Техобслуживание'], 'И «Техобслуживание» видно');
+        }
+
+        $without = self::find($rows, self::WITHOUT_PASSWORD);
+
+        $runner->assertTrue($without !== null, 'Человек с пустым паролем виден экрану');
+
+        if ($without !== null) {
+            // Пустая строка на месте пароля — не пароль: так выглядит половина строк копии (§9),
+            // и экран обязан сказать про них «нет», а не «задан» (решение 60).
+            $runner->assertSame(false, $without['ПарольЗадан'], 'Пустая строка на месте пароля — это «пароля нет»');
+            $runner->assertSame(1, $without['Техобслуживание'], 'Право «Техобслуживание» видно');
+        }
+
+        // Чужая группа: человек из неё на экране не появляется. Групп в копии обычно больше одной,
+        // но если она одна, проверить нечего — и об этом говорится, а не умалчивается.
+        $foreign = self::foreign($pdo, $group);
+
+        if ($foreign === null) {
+            $runner->skip('Чужая группа', 'в копии нет человека из другой группы — проверять не на ком');
+        } else {
+            $runner->assertTrue(
+                !in_array($foreign, self::names($rows), true),
+                'Человек из чужой группы на экране не виден: группу экран берёт у вошедшего, а не из запроса'
+            );
+        }
+
+        // Разметка настоящих строк — та же, что на сайте, только данные из копии.
+        $view = new View(dirname(__DIR__, 2) . '/views', 'layout.php', []);
+        $html = $view->renderPartial('settings/users.php', SettingsUsersController::screenData(
+            $group,
+            $rows,
+            $musicians->statuses(),
+            null,
+            [],
+            ['Фамилия' => self::SURNAME, 'Имя' => self::WITH_PASSWORD],
+        ) + ['csrf' => self::CSRF]);
+
+        $runner->assertTrue(str_contains($html, self::WITHOUT_PASSWORD), 'Строки группы попали на экран');
+        $runner->assertSame(
+            count($rows),
+            substr_count($html, 'value="save"'),
+            'Кнопка «Сохранить» есть у каждой строки группы, и чужих кнопок нет'
+        );
+        $runner->assertSame(
+            count($rows) - 1,
+            substr_count($html, 'value="remove"'),
+            'А «убрать» — у всех, кроме своей строки: себя из группы не убирают'
+        );
+        $runner->assertSame(1, substr_count($html, 'это вы'), 'Своя строка на экране одна');
+    }
+
+    /**
+     * Сохранение строки: правка всего, что экран правит, и молчание обо всём остальном.
+     */
+    private static function saved(CheckRunner $runner, PDO $pdo, string $group): void
+    {
+        $runner->group('Экран «Музыканты»: сохранение строки');
+
+        $musicians = new MusicianRepository($pdo);
+
+        $other = self::otherStatus($musicians->statuses(), self::OK);
+
+        if ($other === null) {
+            $runner->skip('Другой статус', 'в «Статусах» только «ОК» — сменить статус не на что');
+        }
+
+        $status = $other ?? self::OK;
+
+        $runner->assertSame(true, $musicians->save($group, self::SURNAME, self::ADDED, [
+            'Фамилия' => self::SURNAME,
+            'Имя' => self::ADDED,
+            'Отчество' => 'Агафонович',
+            'Статус' => $status,
+            'Учёт' => 0,
+            'Email' => 'проверка@example.com',
+            'Телефон' => '8 900 000-00-00',
+            'Просмотр' => 0,
+            'Изменение' => 1,
+        ]), 'Строка сохраняется');
+
+        $row = self::raw($pdo, $group, self::ADDED);
+
+        if ($row === null) {
+            $runner->fail('Сохранение строки', 'после сохранения человека в базе нет');
+
+            return;
+        }
+
+        $runner->assertSame('Агафонович', (string) $row['Отчество'], 'Отчество сохранено');
+        $runner->assertSame($status, (string) $row['Статус'], 'Статус сохранён');
+        $runner->assertSame(0, (int) $row['Учёт'], 'Снятый «Учёт» сохранён');
+        $runner->assertSame('проверка@example.com', (string) $row['Email'], 'Почта сохранена');
+        $runner->assertSame('8 900 000-00-00', (string) $row['Телефон'], 'Телефон сохранён');
+        $runner->assertSame(0, (int) $row['Просмотр'], 'Снятый «Просмотр» сохранён');
+        $runner->assertSame(1, (int) $row['Изменение'], 'Выданное «Изменение» сохранено');
+        $runner->assertSame(0, (int) $row['Администрирование'], '«Администрирование» правкой не появилось');
+        $runner->assertSame(0, (int) $row['Техобслуживание'], '«Техобслуживание» правкой не появилось');
+
+        // Чужое право правка не снимает: его не трогают, а не «оставляют как было» по описке.
+        self::keepsForeignRight($runner, $musicians, $pdo, $group);
+
+        // Занятое имя: у одного человека новое имя — имя другого. База такого не даёт.
+        $runner->assertSame(false, $musicians->save($group, self::SURNAME, self::WITHOUT_PASSWORD, [
+            'Фамилия' => self::SURNAME,
+            'Имя' => self::WITH_PASSWORD,
+            'Отчество' => self::MARK,
+            'Статус' => self::OK,
+            'Учёт' => 1,
+            'Email' => '',
+            'Телефон' => '',
+            'Просмотр' => 1,
+            'Изменение' => 0,
+        ]), 'Переименование в занятое имя не проходит');
+        $runner->assertSame(1, self::count($pdo, $group, self::WITHOUT_PASSWORD), 'И человек остаётся под своим именем');
+        $runner->assertSame(false, self::taken($pdo, $group), 'В группе по-прежнему нет двух строк с одним именем');
+
+        // Переименование вообще: правится ключ карточки, а не заводится новая строка.
+        $runner->assertSame(true, $musicians->save($group, self::SURNAME, self::WITHOUT_PASSWORD, [
+            'Фамилия' => self::SURNAME,
+            'Имя' => self::WITHOUT_PASSWORD . 'ий',
+            'Отчество' => self::MARK,
+            'Статус' => self::OK,
+            'Учёт' => 1,
+            'Email' => '',
+            'Телефон' => '',
+            'Просмотр' => 1,
+            'Изменение' => 0,
+        ]), 'Человек переименовывается');
+        $runner->assertSame(0, self::count($pdo, $group, self::WITHOUT_PASSWORD), 'Старого имени в группе не осталось');
+        $runner->assertSame(1, self::count($pdo, $group, self::WITHOUT_PASSWORD . 'ий'), 'А новое — есть');
+        $runner->assertSame(true, $musicians->save($group, self::SURNAME, self::WITHOUT_PASSWORD . 'ий', [
+            'Фамилия' => self::SURNAME,
+            'Имя' => self::WITHOUT_PASSWORD,
+            'Отчество' => self::MARK,
+            'Статус' => self::OK,
+            'Учёт' => 1,
+            'Email' => '',
+            'Телефон' => '',
+            'Просмотр' => 1,
+            'Изменение' => 0,
+        ]), 'И возвращается обратно: дальше проверка ищет его по прежнему имени');
+
+        // Метка проверки возвращается на место: строка правки её затирала, а строка без метки —
+        // чужая, и следующая проверка отказалась бы её убирать.
+        $runner->assertSame(true, $musicians->save($group, self::SURNAME, self::ADDED, [
+            'Фамилия' => self::SURNAME,
+            'Имя' => self::ADDED,
+            'Отчество' => self::MARK,
+            'Статус' => self::OK,
+            'Учёт' => 1,
+            'Email' => '',
+            'Телефон' => '',
+            'Просмотр' => 1,
+            'Изменение' => 0,
+        ]), 'Метка проверки возвращается на место');
+    }
+
+    /**
+     * Удаление человека: база отдаёт только того, за кем нет записей.
+     */
+    private static function removed(CheckRunner $runner, PDO $pdo, string $group): void
+    {
+        $runner->group('Экран «Музыканты»: удаление человека');
+
+        $musicians = new MusicianRepository($pdo);
+
+        $runner->assertSame(true, $musicians->remove($group, self::SURNAME, self::ADDED), 'Человек без записей убирается');
+        $runner->assertSame(0, self::count($pdo, $group, self::ADDED), 'И его строки в группе нет');
+        $runner->assertSame(false, $musicians->remove($group, self::SURNAME, self::ADDED), 'Второй раз убирать некого');
+
+        if (!self::employ($pdo, $group, self::WITHOUT_PASSWORD)) {
+            $runner->skip(
+                'Человек с записями',
+                'в копии нет ни одной строки «Занятость» — образца для записи о работе нет'
+            );
+
+            return;
+        }
+
+        $runner->assertSame(
+            false,
+            $musicians->remove($group, self::SURNAME, self::WITHOUT_PASSWORD),
+            'Человек с записями не убирается: база держит его ключом ON DELETE RESTRICT (§9)'
+        );
+        $runner->assertSame(1, self::count($pdo, $group, self::WITHOUT_PASSWORD), 'И остаётся в группе');
+        $runner->assertSame(
+            0,
+            self::count($pdo, $group, self::ADDED),
+            'Убранный человек не вернулся: отказ у одного не задел другого'
+        );
+    }
+
+    /**
+     * Список статусов: он берётся из таблицы «Статусы», а не зашит в код.
+     */
+    private static function statuses(CheckRunner $runner, PDO $pdo): void
+    {
+        $runner->group('Экран «Музыканты»: список статусов');
+
+        $statuses = (new MusicianRepository($pdo))->statuses();
+
+        $runner->assertTrue($statuses !== [], 'Список статусов не пуст');
+        $runner->assertTrue(in_array(self::OK, $statuses, true), 'Статус «ОК» в списке есть: его и пишет заведение');
+        $runner->assertSame(count($statuses), count(array_unique($statuses)), 'Статусы в списке не повторяются');
+        $runner->assertSame([], array_filter($statuses, static fn (string $status): bool => trim($status) === ''), 'Пустого статуса в списке нет');
+        $runner->assertSame(self::sorted($statuses), $statuses, 'Список идёт по алфавиту: порядок задаёт запрос, а не код');
+    }
+
+    /**
+     * Право «Администрирование», стоящее у человека в копии, правкой не снимается.
+     *
+     * Это и есть §16, проверенный с другой стороны: экран не выдаёт этих прав, но и не трогает их.
+     * Если бы сохранение писало их нулями, администратор группы снял бы их у соседа — и наоборот,
+     * мог бы выдать себе: ни того, ни другого в запрос сохранения нет.
+     */
+    private static function keepsForeignRight(
+        CheckRunner $runner,
+        MusicianRepository $musicians,
+        PDO $pdo,
+        string $group,
+    ): void {
+        $before = self::raw($pdo, $group, self::WITH_PASSWORD);
+
+        if ($before === null) {
+            $runner->fail('Чужое право', 'человека с администрированием в базе нет');
+
+            return;
+        }
+
+        $runner->assertSame(1, (int) $before['Администрирование'], 'У второго человека право «Администрирование» стоит');
+
+        $runner->assertSame(true, $musicians->save($group, self::SURNAME, self::WITH_PASSWORD, [
+            'Фамилия' => self::SURNAME,
+            'Имя' => self::WITH_PASSWORD,
+            'Отчество' => self::MARK,
+            'Статус' => self::OK,
+            'Учёт' => 1,
+            'Email' => 'почта@example.com',
+            'Телефон' => '+7 000 000-00-00',
+            'Просмотр' => 1,
+            'Изменение' => 1,
+        ]), 'Строка второго сохраняется');
+
+        $after = self::raw($pdo, $group, self::WITH_PASSWORD);
+
+        if ($after === null) {
+            $runner->fail('Чужое право', 'после сохранения человека в базе нет');
+
+            return;
+        }
+
+        $runner->assertSame(1, (int) $after['Администрирование'], 'Право «Администрирование» правкой не снято');
+        $runner->assertSame(0, (int) $after['Техобслуживание'], 'И «Техобслуживание» правкой не выдано');
+        $runner->assertSame('почта@example.com', (string) $after['Email'], 'Остальное строки сохранено как было');
+        $runner->assertSame(
+            (string) $before['Пароль'],
+            (string) $after['Пароль'],
+            'Пароль правкой строки не трогается: его пишет только выдача пароля'
+        );
+    }
+
+    /**
+     * Выдуманные люди в группе: один с паролем, один без, оба с меткой проверки.
+     *
+     * @param array<string, mixed> $sample
+     */
+    private static function people(PDO $pdo, array $sample, string $group): void
+    {
+        // Кто с паролем: строка выглядит так, как после выдачи пароля — bcrypt и ключ поиска.
+        self::add($pdo, $sample, self::WITH_PASSWORD, $group, [
+            'Пароль' => PasswordHash::hash(self::PASSWORD, self::COST),
+            'ПарольПоиск' => PasswordHash::lookupKey(self::PASSWORD, self::SECRET),
+            'Статус' => self::OK,
+            'Отчество' => self::MARK,
+            'Учёт' => 1,
+            'Email' => 'почта@example.com',
+            'Телефон' => '+7 000 000-00-00',
+            'Просмотр' => 1,
+            'Изменение' => 1,
+            'Администрирование' => 1,
+            'Техобслуживание' => 0,
+        ]);
+
+        // Кто без пароля: пустая строка на месте пароля — так выглядит половина строк копии (§9).
+        self::add($pdo, $sample, self::WITHOUT_PASSWORD, $group, [
+            'Пароль' => '',
+            'ПарольПоиск' => null,
+            'Статус' => self::OK,
+            'Отчество' => self::MARK,
+            'Учёт' => 1,
+            'Email' => '',
+            'Телефон' => '',
+            'Просмотр' => 1,
+            'Изменение' => 0,
+            'Администрирование' => 0,
+            'Техобслуживание' => 1,
+        ]);
+    }
+
+    /**
+     * Записать выдуманного человека: колонки берутся из образца, подменяется только то, что нужно.
+     *
+     * Так же устроены проверки входа (`AuthChecks::add`): схема копии — не наша, и перечислять её
+     * колонки списком значило бы сломать проверку от чужой правки схемы.
+     *
+     * @param array<string, mixed> $sample
+     * @param array<string, mixed> $override
+     */
+    private static function add(PDO $pdo, array $sample, string $name, string $group, array $override): void
+    {
+        $override = $override + [
+            'Фамилия' => self::SURNAME,
+            'Имя' => $name,
+            'Инструмент' => $group,
+        ];
+
+        $columns = self::columns($pdo, 'Музыканты');
+        $values = [];
+
+        foreach ($columns as $column) {
+            $values[] = array_key_exists($column, $override) ? $override[$column] : ($sample[$column] ?? null);
+        }
+
+        $statement = $pdo->prepare(
+            'INSERT INTO Музыканты (`' . implode('`, `', $columns) . '`) VALUES ('
+            . implode(', ', array_fill(0, count($columns), '?')) . ')'
+        );
+        $statement->execute($values);
+    }
+
+    /**
+     * Записать человеку одну строку о работе — копией первой строки «Занятость».
+     *
+     * Ничего своего здесь не выдумывается: у записи о работе есть колонки, которых проверка знать
+     * не обязана (нормы, часы, оплата), а строка копии — законный их образец. Нужен этой проверке
+     * ровно один факт: за человеком стоит запись, и потому база его не отдаёт.
+     *
+     * @return bool false, если образца нет: тогда случай не проверяется, а пропускается с причиной
+     */
+    private static function employ(PDO $pdo, string $group, string $name): bool
+    {
+        $statement = $pdo->query('SELECT * FROM Занятость LIMIT 1');
+
+        if ($statement === false) {
+            return false;
+        }
+
+        /** @var array<string, mixed>|false $sample */
+        $sample = $statement->fetch();
+
+        if ($sample === false) {
+            return false;
+        }
+
+        $override = [
+            'Фамилия' => self::SURNAME,
+            'Имя' => $name,
+            'Инструмент' => $group,
+            'Дата' => self::EMPLOYMENT_DATE,
+            'Время' => 60,
+            'Оплата' => 0,
+        ];
+
+        $columns = self::columns($pdo, 'Занятость');
+        $values = [];
+
+        foreach ($columns as $column) {
+            $values[] = array_key_exists($column, $override) ? $override[$column] : ($sample[$column] ?? null);
+        }
+
+        $insert = $pdo->prepare(
+            'INSERT INTO Занятость (`' . implode('`, `', $columns) . '`) VALUES ('
+            . implode(', ', array_fill(0, count($columns), '?')) . ')'
+        );
+
+        return $insert->execute($values);
+    }
+
+    /**
+     * Убрать за собой всё, что проверка могла оставить: записи о работе, входы и самих людей.
+     *
+     * Порядок обратный тому, каким они заводились: сначала то, что держит человека ключом
+     * (`ON DELETE RESTRICT`), потом сам человек. Входы убираются потому, что строка «Authentication»
+     * ссылается на человека ключом, и пережить его ей нечем.
+     */
+    private static function clear(PDO $pdo, string $group): void
+    {
+        foreach (['Занятость', 'Корректировка'] as $table) {
+            $statement = $pdo->prepare(
+                'DELETE FROM ' . $table . ' WHERE Фамилия = ? AND Инструмент = ?'
+            );
+            $statement->execute([self::SURNAME, $group]);
+        }
+
+        $statement = $pdo->prepare('DELETE FROM Authentication WHERE Фамилия = ? AND Инструмент = ?');
+        $statement->execute([self::SURNAME, $group]);
+
+        $statement = $pdo->prepare('DELETE FROM Музыканты WHERE Фамилия = ? AND Инструмент = ?');
+        $statement->execute([self::SURNAME, $group]);
+    }
+
+    /**
+     * Строка человека, как она лежит в базе: так проверяется то, что записано, а не то, что прочитано.
+     *
+     * @return array<string, mixed>|null
+     */
+    private static function raw(PDO $pdo, string $group, string $name): ?array
+    {
+        $statement = $pdo->prepare(
+            'SELECT * FROM Музыканты WHERE Фамилия = ? AND Имя = ? AND Инструмент = ?'
+        );
+        $statement->execute([self::SURNAME, $name, $group]);
+
+        /** @var array<string, mixed>|false $row */
+        $row = $statement->fetch();
+
+        return $row === false ? null : $row;
+    }
+
+    /**
+     * Сколько строк с этим именем в группе: ключ карточки — фамилия, имя и группа.
+     */
+    private static function count(PDO $pdo, string $group, string $name): int
+    {
+        $statement = $pdo->prepare(
+            'SELECT COUNT(*) AS N FROM Музыканты WHERE Фамилия = ? AND Имя = ? AND Инструмент = ?'
+        );
+        $statement->execute([self::SURNAME, $name, $group]);
+
+        /** @var array<string, mixed>|false $row */
+        $row = $statement->fetch();
+
+        return is_array($row) ? (int) $row['N'] : 0;
+    }
+
+    /**
+     * Есть ли в копии чужой человек с выдуманной фамилией — тот, чьи строки трогать нельзя.
+     *
+     * Признак свой — метка в отчестве (решение 71: старые строки не удаляются, и человек с этой
+     * фамилией в копии может быть). Увидев такого, проверка не делает ничего: своя база ей
+     * не принадлежит.
+     */
+    private static function strangers(PDO $pdo): int
+    {
+        $statement = $pdo->prepare(
+            'SELECT COUNT(*) AS N FROM Музыканты WHERE Фамилия = ? AND (Отчество IS NULL OR Отчество <> ?)'
+        );
+        $statement->execute([self::SURNAME, self::MARK]);
+
+        /** @var array<string, mixed>|false $row */
+        $row = $statement->fetch();
+
+        return is_array($row) ? (int) $row['N'] : 0;
+    }
+
+    /**
+     * Двух строк с одним именем в группе быть не может: это ключ карточки.
+     */
+    private static function taken(PDO $pdo, string $group): bool
+    {
+        $statement = $pdo->prepare(
+            'SELECT Имя FROM Музыканты WHERE Фамилия = ? AND Инструмент = ? GROUP BY Имя HAVING COUNT(*) > 1'
+        );
+        $statement->execute([self::SURNAME, $group]);
+
+        return $statement->fetch() !== false;
+    }
+
+    /**
+     * Человек из чужой группы — тот, кого экран видеть не должен.
+     *
+     * @return array{0: string, 1: string}|null
+     */
+    private static function foreign(PDO $pdo, string $group): ?array
+    {
+        $statement = $pdo->prepare(
+            'SELECT Фамилия, Имя FROM Музыканты WHERE Инструмент <> ? ORDER BY Фамилия, Имя LIMIT 1'
+        );
+        $statement->execute([$group]);
+
+        /** @var array<string, mixed>|false $row */
+        $row = $statement->fetch();
+
+        if ($row === false) {
+            return null;
+        }
+
+        return [(string) $row['Фамилия'], (string) $row['Имя']];
+    }
+
+    /**
+     * Образец строки: колонки таблицы — из него же, поэтому схему копии проверка не знает.
+     *
+     * @return array<string, mixed>|null
+     */
+    private static function sample(PDO $pdo): ?array
+    {
+        $statement = $pdo->query('SELECT * FROM Музыканты ORDER BY Фамилия, Имя, Инструмент LIMIT 1');
+
+        if ($statement === false) {
+            return null;
+        }
+
+        /** @var array<string, mixed>|false $row */
+        $row = $statement->fetch();
+
+        return $row === false ? null : $row;
+    }
+
+    /**
+     * Колонки таблицы — по порядку, как они объявлены.
+     *
+     * @return list<string>
+     */
+    private static function columns(PDO $pdo, string $table): array
+    {
+        $statement = $pdo->prepare(
+            'SELECT COLUMN_NAME FROM information_schema.COLUMNS'
+            . ' WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? ORDER BY ORDINAL_POSITION'
+        );
+        $statement->execute([$table]);
+
+        /** @var list<array<string, mixed>> $rows */
+        $rows = $statement->fetchAll();
+
+        $columns = [];
+        foreach ($rows as $row) {
+            $columns[] = (string) $row['COLUMN_NAME'];
+        }
+
+        return $columns;
+    }
+
+    /**
+     * Фамилия и имя каждой строки — то, чем строки сравниваются между чтениями.
+     *
+     * @param list<array<string, mixed>> $rows
+     *
+     * @return list<array{0: string, 1: string}>
+     */
+    private static function names(array $rows): array
+    {
+        $names = [];
+        foreach ($rows as $row) {
+            $names[] = [(string) $row['Фамилия'], (string) $row['Имя']];
+        }
+
+        return $names;
+    }
+
+    /**
+     * Строка человека с этим именем — или null, если такого в списке нет.
+     *
+     * @param list<array<string, mixed>> $rows
+     *
+     * @return array<string, mixed>|null
+     */
+    private static function find(array $rows, string $name): ?array
+    {
+        foreach ($rows as $row) {
+            if ((string) $row['Фамилия'] === self::SURNAME && (string) $row['Имя'] === $name) {
+                return $row;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Статус, отличный от «ОК»: на нём проверяется, что сохранён именно выбранный статус.
+     *
+     * @param list<string> $statuses
+     */
+    private static function otherStatus(array $statuses, string $status): ?string
+    {
+        foreach ($statuses as $candidate) {
+            if ($candidate !== $status) {
+                return $candidate;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Список по алфавиту — для сверки с тем порядком, который задан запросом.
+     *
+     * @param list<string> $statuses
+     *
+     * @return list<string>
+     */
+    private static function sorted(array $statuses): array
+    {
+        $sorted = $statuses;
+        sort($sorted);
+
+        return $sorted;
+    }
+
+    /**
+     * Выполнить случай: беда внутри него — это его непройденность, а не конец остальным.
+     *
+     * @param callable(): void $body
+     */
+    private static function attempt(CheckRunner $runner, string $name, callable $body): void
+    {
+        try {
+            $body();
+        } catch (Throwable $e) {
+            $runner->fail($name, 'не проверено: ' . $e->getMessage());
+        }
+    }
+
+    /**
+     * Случаи без базы: они не выполнялись, и это сказано причиной, а не молчанием.
+     */
+    private static function skipAll(CheckRunner $runner, string $reason): void
+    {
+        $runner->group('Экран «Музыканты»: заведение человека');
+        $runner->skip('Заведение человека', $reason);
+        $runner->group('Экран «Музыканты»: строки группы');
+        $runner->skip('Строки группы', $reason);
+        $runner->group('Экран «Музыканты»: сохранение строки');
+        $runner->skip('Сохранение строки', $reason);
+        $runner->group('Экран «Музыканты»: удаление человека');
+        $runner->skip('Удаление человека', $reason);
+        $runner->group('Экран «Музыканты»: список статусов');
+        $runner->skip('Список статусов', $reason);
+    }
+}

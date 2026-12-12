@@ -12,6 +12,7 @@ use App\Domain\Auth\Rights;
 use App\Http\Controller\DayController;
 use App\Http\Controller\HealthController;
 use App\Http\Controller\LoginController;
+use App\Http\Controller\SettingsUsersController;
 use App\Http\Controller\StatsController;
 use App\Http\Controller\SumController;
 use App\Http\Controller\TestsController;
@@ -165,6 +166,15 @@ $router->get('/sum/{group}', [$sum, 'show'], Rights::VIEW);
 // показа идёт значением адреса (?level=1|2|3) и по умолчанию первый, как в v2.
 $stats = new StatsController($config, $view, $sqlLog);
 $router->get('/statistics/{group}/{date}', [$stats, 'show'], Rights::VIEW);
+
+// Музыканты своей группы (§5 и §16). Право «Администрирование» — право своей группы, поэтому
+// группы в адресе нет вовсе: она берётся у вошедшего. Адрес один, а действий четыре — добавить,
+// сохранить, убрать и выдать пароль: они различаются именем нажатой кнопки, и отдельного адреса
+// на каждую кнопку не заводится. Ответ на действие — перенаправление сюда же (303), поэтому
+// кнопка "обновить" не повторяет запись.
+$users = new SettingsUsersController($config, $view, $sqlLog);
+$router->get('/settings/users', [$users, 'index'], Rights::ADMIN);
+$router->post('/settings/users', [$users, 'action'], Rights::ADMIN);
 
 // Вход и выход (§5, решения 68–69). Права у них нет: с правом на вход не вошёл бы никто.
 // Выход — отдельный адрес, и он принимает и GET, и POST: «выход» в раскладке — ссылка, а форма

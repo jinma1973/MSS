@@ -38,6 +38,7 @@ use App\Tests\Checks\SqlLogChecks;
 use App\Tests\Checks\StatsChecks;
 use App\Tests\Checks\StatisticsChecks;
 use App\Tests\Checks\SumScreenChecks;
+use App\Tests\Checks\UserAdminChecks;
 use App\Tests\Support\CheckRunner;
 
 if (PHP_SAPI !== 'cli') {
@@ -257,6 +258,13 @@ if ($wanted('HealthChecks')) {
 // и убирают за собой, а экраны считают музыкантов и дни, и чужих строк им видеть не надо.
 if ($wanted('AuthChecks')) {
     AuthChecks::run($runner, $pdo);
+}
+
+// Экран «Музыканты группы» — после входа: он открывается правом «Администрирование», а случаи
+// заводят своих выдуманных людей и убирают их за собой. Идёт до счётчика запросов: тот замыкает
+// набор, потому что проверяет то, на чём стоят все предыдущие проверки.
+if ($wanted('UserAdminChecks')) {
+    UserAdminChecks::run($runner, $pdo);
 }
 
 // Счётчик запросов — последним: он проверяет и каркас страницы, и само соединение, то есть то,
