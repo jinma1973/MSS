@@ -20,7 +20,8 @@
     assets/
       main.css               перенесён из v2; статический CSS, @charset "utf-8"
       app.js                 отсчёт сессии, только ASCII
-      day.js                 (дальше) инлайн из edit_day.php v2, только ASCII
+      day-edit.js            правила времени в форме правки дня (инлайн из edit_day.php v2),
+                             только ASCII
     src/
       .htaccess              прямой доступ закрыт
       Http/Controller/       тонкие контроллеры: HomeController (главная: переход на учёт своей группы),
@@ -28,7 +29,7 @@
                              SumController (сумма за период: три вида), StatsController (экран
                              статистики: уровень, столбцы, клетки, итоги), LoginController (вход
                              и выход), SettingsUsersController («Музыканты группы»),
-                             SettingsGroupsController («Группы»)
+                             SettingsGroupsController («Группы»), SettingsGroupController («Группа»)
       Http/Middleware/       DevGateway — шлюз разработки; AuthGate — право маршрута и охват
                              группы (§5, решение 67)
       Infrastructure/Database/  Connection — PDO; SqlLog — счётчик запросов (текст и время),
@@ -36,8 +37,9 @@
                              PointsSql — формула в SQL;
                              DayRepository — день на просмотр и на правку, календарь месяца;
                              DayWriter — запись дня; PeriodRepository — сумма за период;
-                             StatsRepository — матрица статистики; GroupRepository, MetaRepository,
-                             SettingsRepository — группы, границы учёта и настройки;
+                             StatsRepository — матрица статистики; GroupRepository — группы: чтение,
+                             заведение, три имени и норма отдельным действием (`saveNorm`);
+                             MetaRepository и SettingsRepository — границы учёта и настройки;
                              MusicianRepository — музыканты группы и статусы;
                              UserRepository — строка входа: пароль, ключ поиска, права, журнал
       Support/View/          View.php, helpers.php (e(), url(), asset()), Format.php (числа на экране:
@@ -56,6 +58,8 @@
       Domain/Day/            MonthGrid — клетки месяца; DayState — состояние дня: одно правило
                              сразу для экрана дня и для клетки календаря; CalendarNames — названия
                              месяцев и дней недели
+      Domain/Group/          GroupNorm — норма оплаты группы: разбор поля, предел, запрет нуля
+                             и «нормы нет» как `NULL` (§16, решение 81)
       Domain/Sum/            PeriodRange — период из адреса и подстановки; PointsColor — цвет по
                              числу баллов; PointsDiagram — геометрия картинки
       Domain/Statistics/     StatsBlocks — нарезка столбцов на блоки и частичные итоги;
@@ -68,8 +72,8 @@
       day/                   экран дня: show.php (день), calendar.php (месяц), edit.php (форма правки)
       sum/                   экран суммы: show.php (таблица, дни и часы, слова), diagram.php (картинка)
       statistics/            экран статистики: show.php (блоки столбцов, клетки, итоги)
-      settings/              users.php — «Музыканты группы», groups.php — «Группы» (дальше: group.php,
-                             params.php, maintenance.php)
+      settings/              users.php — «Музыканты группы», groups.php — «Группы», group.php —
+                             «Группа» (дальше: params.php, maintenance.php)
       errors/                отказ 403, «не найдено» 404, ошибка 500
       gateway/               шлюз разработки: form.php, denied.php, not-configured.php
       (дальше) corrections/  history/
@@ -87,7 +91,8 @@
                              SettingsChecks, HealthChecks (диагностика: разметка, отказ соединения,
                              реквизиты базы, что ушло со страницы, живая база копии), AuthChecks
                              (вход, права, сессия), UserAdminChecks («Музыканты группы»),
-                             GroupAdminChecks («Группы»),
+                             GroupAdminChecks («Группы»), GroupNormChecks («Группа»: правило
+                             нормы без базы, разметка, запись отдельным действием),
                              SqlLogChecks (подвал: выключатели, счёт, разметка, соединение)
       Support/               CheckRunner — прогон без зависимостей
       run.php                консольный прогон (CLI PHP по SSH)

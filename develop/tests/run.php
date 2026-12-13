@@ -30,6 +30,7 @@ use App\Tests\Checks\DaySaveChecks;
 use App\Tests\Checks\DayScreenChecks;
 use App\Tests\Checks\GroupAdminChecks;
 use App\Tests\Checks\GroupChecks;
+use App\Tests\Checks\GroupNormChecks;
 use App\Tests\Checks\HealthChecks;
 use App\Tests\Checks\MetaChecks;
 use App\Tests\Checks\PeriodChecks;
@@ -274,6 +275,14 @@ if ($wanted('UserAdminChecks')) {
 // замыкает набор, потому что проверяет то, на чём стоят все предыдущие проверки.
 if ($wanted('GroupAdminChecks')) {
     GroupAdminChecks::run($runner, $pdo);
+}
+
+// Норма оплаты своей группы — после групп: экран новый, и он пишет в ту же таблицу, что список
+// групп, но другую колонку и другим правом. Случаи заводят свою группу и убирают её за собой
+// в любом случае, а норм настоящих групп не трогают вовсе. Идёт до счётчика запросов: тот
+// замыкает набор, потому что проверяет то, на чём стоят все предыдущие проверки.
+if ($wanted('GroupNormChecks')) {
+    GroupNormChecks::run($runner, $pdo);
 }
 
 // Счётчик запросов — последним: он проверяет и каркас страницы, и само соединение, то есть то,

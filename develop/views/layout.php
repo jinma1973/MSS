@@ -56,6 +56,7 @@ use App\Support\View\Format;
 <a href="<?= e(url('/')) ?>">Мой учёт</a>
 <?php if ($user->can(Rights::ADMIN)): ?>
 · <a href="<?= e(url('/settings/users')) ?>">Музыканты</a>
+· <a href="<?= e(url('/settings/group')) ?>">Моя группа</a>
 <?php endif; ?>
 <?php if ($user->can(Rights::SERVICE)): ?>
 · <a href="<?= e(url('/settings/groups')) ?>">Группы</a>

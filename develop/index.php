@@ -13,6 +13,7 @@ use App\Http\Controller\DayController;
 use App\Http\Controller\HealthController;
 use App\Http\Controller\HomeController;
 use App\Http\Controller\LoginController;
+use App\Http\Controller\SettingsGroupController;
 use App\Http\Controller\SettingsGroupsController;
 use App\Http\Controller\SettingsUsersController;
 use App\Http\Controller\StatsController;
@@ -196,6 +197,13 @@ $router->post('/settings/users', [$users, 'action'], Rights::ADMIN);
 $groups = new SettingsGroupsController($config, $view, $sqlLog);
 $router->get('/settings/groups', [$groups, 'index'], Rights::SERVICE);
 $router->post('/settings/groups', [$groups, 'action'], Rights::SERVICE);
+
+// Норма оплаты своей группы (§5 и §16). Право — «Администрирование», как у музыкантов, и группы
+// в адресе тоже нет: она берётся у вошедшего, и подставить чужую нечем. Это второе «своё» право
+// этапа: администратор альтов в виолончелях никто. Экран новый — в v2 норму правили в базе руками.
+$groupSettings = new SettingsGroupController($config, $view, $sqlLog);
+$router->get('/settings/group', [$groupSettings, 'index'], Rights::ADMIN);
+$router->post('/settings/group', [$groupSettings, 'action'], Rights::ADMIN);
 
 // Вход и выход (§5, решения 68–69). Права у них нет: с правом на вход не вошёл бы никто.
 // Выход — отдельный адрес, и он принимает и GET, и POST: «выход» в раскладке — ссылка, а форма

@@ -2,9 +2,12 @@
 
 **Статус:** слой пишется. Шаги 1–3 сделаны — `PointsFormula`, `PointsSql`, `DayRepository`,
 `PeriodRepository`, `StatsRepository`; из шага 4 (экраны чтения) собраны экран дня с календарём —
-слой данных, календарь месяца, состояния дня и сам экран — и сумма за период (`SumController`,
-`PeriodRange`, `PointsColor`, `PointsDiagram`, `sql-layer/06`); впереди остальные экраны чтения
-(статистика, корректировки, история). Тексты запросов здесь
+слой данных, календарь месяца, состояния дня и сам экран — сумма за период (`SumController`,
+`PeriodRange`, `PointsColor`, `PointsDiagram`, `sql-layer/06`) и статистика (`StatsController`,
+`StatsBlocks`, `StatsCell`, `sql-layer/07`); из шага 8 (админ-экраны) собраны «Музыканты группы»
+и «Группы», написан «Группа» — норма оплаты своей группы (`/settings/group`, `GroupNorm`,
+`GroupRepository::saveNorm`, `sql-layer/11`); впереди остальные экраны чтения (корректировки,
+история дня) и экраны настроек `/settings/params` и `/settings/maintenance`. Тексты запросов здесь
 намеренно не приводятся: их место — в репозиториях.
 
 **На что опирается:** `architecture.md` §6 (формула, сверена с копией базы), §7 (день), §8
