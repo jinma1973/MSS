@@ -4,239 +4,341 @@ declare(strict_types=1);
 namespace App\Tests\Checks;
 
 use App\Http\Controller\HealthController;
-use App\Infrastructure\Database\GroupRepository;
-use App\Infrastructure\Database\StatsRepository;
-use App\Support\Date\DateText;
+use App\Support\Config\Config;
+use App\Support\View\View;
 use App\Tests\Support\CheckRunner;
 use PDO;
 use Throwable;
 
 /**
- * Проверки главной страницы: список групп со ссылками на сумму и статистику за весь учётный период.
+ * Диагностика: /_health (architecture.md §16).
  *
- * Что здесь можно проверить осмысленно. Разметка на главной — диагностическая и живёт до первого
- * настоящего экрана, поэтому проверяется не она, а правило, которое за ней стоит: **ссылку,
- * напечатанную главной, открывает тот же слой, что и адрес страницы**. Поэтому ссылка не
- * сравнивается с заранее собранной строкой (это была бы вторая копия правила в проверке), а
- * разбирается обратно: латиница отделяется от адреса и уходит в `GroupRepository::byLatin`.
- * Сойдётся — значит, ссылка ведёт к той же группе, что подписана; не сойдётся — на главной
- * напечатан адрес чужой группы, и это видно без базы и без браузера.
+ * Страница эта раньше стояла на главной и печатала заодно список групп со ссылками на сумму
+ * и статистику — временную замену страницы групп v2. Список ушёл туда, где группы правят
+ * (`/settings/groups`), а главная занялась своим делом — переходом на учёт своей группы. Здесь
+ * проверяется то, что на этой странице осталось, и проверяется с двух сторон:
  *
- * Отдельно проверяется то, чего в адресе быть не должно:
+ *   - **разметка** собирается настоящим `View` из того же шаблона, что и на сайте, — на выдуманных
+ *     ответах базы. Так видно то, чего на живой базе не видно: как страница говорит об отказе
+ *     соединения, что печатает про таблицы и что показывает про сессию;
+ *   - **живая база** — тем же разбором, каким пользуется страница (`HealthController::inspect`).
+ *     Разбор берётся у контроллера, а не переписывается здесь: две копии одного набора запросов
+ *     разошлись бы, и обе остались бы правы по-своему.
  *
- *   - параметров у суммы: отсутствующие даты и означают весь учётный период группы (PeriodRange),
- *     а не «какой-нибудь период», и ссылка с `from`/`to` означала бы уже другое;
- *   - уровня статистики, кроме третьего: «весь учётный период» — это уровень годов, и ссылка
- *     на месяцы показывала бы не то, за что её выдают;
- *   - пробелов и кириллицы в самом адресе: имя группы кодируется, иначе адрес поехал бы
- *     по строкам при копировании.
+ * Отдельно проверяется то, чего на странице быть не должно: **реквизитов базы**. Страница
+ * показывает устройство системы, и показывает его тому, у кого есть право «Техобслуживание»,
+ * но пароль и имя пользователя базы не показываются никому (§10). Проверка берёт их из настоящих
+ * настроек и ищет в собранной разметке: так это правило проверяется на том самом значении,
+ * которое и надо было бы спрятать.
  *
- * Без базы проверки помечаются пропущенными: страница /_tests должна открываться и там, где
- * копии нет. Часть случаев при этом всё равно выполняется — на выдуманных группах.
+ * Без базы случаи на соединении помечаются пропущенными: страница /_tests должна открываться
+ * и там, где копии нет. Разметка при этом проверяется всё равно — она от базы не зависит.
  */
 final class HealthChecks
 {
+    /** Выдуманный ответ базы: страница про него ничего не знает, а печатает его как есть. */
+    private const VERSION = '10.5.27-MariaDB-проверка';
+    private const SQL_MODE = 'STRICT_TRANS_TABLES,NO_ENGINE_SUBSTITUTION';
+    private const TABLES = 42;
+
     /**
-     * Дата в адресе статистики.
+     * Числа строк по таблицам — по списку самого контроллера, а не по своему.
      *
-     * Она постоянная, а не «сегодня»: третий уровень дату в расчёт не берёт, и проверка не должна
-     * менять ожидание от дня прогона. Настоящая дата на странице — сегодняшняя, но проверяется
-     * здесь не она, а то, что дата вообще есть и читается как дата.
+     * @return array<string, int>
      */
-    private const TODAY = '2026-12-03';
-
-    public static function run(CheckRunner $runner, ?PDO $pdo): void
+    private static function counts(): array
     {
-        $runner->group('Главная: список групп и ссылки на сумму и статистику');
+        $counts = [];
+        $number = 0;
 
-        self::invented($runner);
+        foreach (HealthController::COUNTED as $table) {
+            $counts[$table] = $number;
+            $number++;
+        }
+
+        return $counts;
+    }
+
+    public static function run(CheckRunner $runner, ?PDO $pdo, Config $config): void
+    {
+        // Разметка базы не требует: её беды — это беды шаблона.
+        self::attempt($runner, 'Разметка диагностики', static function () use ($runner, $config): void {
+            self::markup($runner, $config);
+        });
+        self::attempt($runner, 'Отказ соединения', static function () use ($runner, $config): void {
+            self::trouble($runner, $config);
+        });
+        self::attempt($runner, 'Реквизиты базы', static function () use ($runner, $config): void {
+            self::secrets($runner, $config);
+        });
+        self::attempt($runner, 'Что ушло со страницы', static function () use ($runner, $config): void {
+            self::moved($runner, $config);
+        });
 
         if ($pdo === null) {
+            $runner->group('Диагностика: живая база');
             $runner->skip(
-                'Главная: ссылки на живых группах',
+                'Разбор базы',
                 'нет соединения с базой: проверяется там, где доступна копия vh42745_1'
             );
 
             return;
         }
 
-        try {
-            self::live($runner, $pdo);
-        } catch (Throwable $e) {
-            $runner->fail('Главная: ссылки на живых группах', 'запрос не выполнен: ' . $e->getMessage());
-        }
+        self::attempt($runner, 'Разбор базы', static function () use ($runner, $pdo, $config): void {
+            self::live($runner, $pdo, $config);
+        });
     }
 
     /**
-     * Случаи на выдуманных группах — они выполняются и без базы.
-     *
-     * Имена взяты такими, какими они бывают в базе: кириллица и пробел в латинице. Оба имени
-     * кодируются, поэтому проверяется не вид строки, а то, что она читается обратно.
+     * Что видит человек, когда база отвечает: устройство системы, версия сервера, режим сессии
+     * и числа строк по таблицам.
      */
-    private static function invented(CheckRunner $runner): void
+    private static function markup(CheckRunner $runner, Config $config): void
     {
-        $runner->assertSame([], HealthController::groupLinks([], self::TODAY), 'пустой список групп: пустая таблица');
+        $runner->group('Диагностика: разметка');
 
-        $simple = [
-            'Инструмент' => 'Скрипка',
-            'Instrument' => 'Скрипка',
-            'Ирм' => 'скрипок',
-            'НормаОплаты' => null,
+        $db = [
+            'ok' => true,
+            'error' => '',
+            'version' => self::VERSION,
+            'tables' => self::TABLES,
+            'sql_mode' => self::SQL_MODE,
+            'counts' => self::counts(),
         ];
-        $links = HealthController::groupLinks([$simple], self::TODAY);
+        $html = self::html($config, $db);
 
-        $runner->assertSame(1, count($links), 'одна группа — одна строка списка');
-        $runner->assertSame('скрипок', $links[0]['Название'], 'подпись группы — «Ирм», как в v2 («Группа скрипок»)');
-        $runner->assertSame('Скрипка', rawurldecode(self::tail($links[0]['Сумма'], url('/sum/'))), 'адрес суммы ведёт на ту же группу');
-        $runner->assertSame('', self::split(self::tail($links[0]['Сумма'], url('/sum/')), '?')[1], 'в адресе суммы нет параметров: весь учётный период группы');
-        $runner->assertTrue(!str_contains($links[0]['Сумма'], 'Скрипка'), 'кириллица в адресе закодирована: «' . $links[0]['Сумма'] . '»');
-
-        // Статистика: латиница, дата и уровень — по частям адреса, а не строкой целиком.
-        [$path, $query] = self::split(self::tail($links[0]['Статистика'], url('/statistics/')), '?');
-        [$latin, $date] = self::split($path, '/');
-
-        $runner->assertSame('Скрипка', rawurldecode($latin), 'адрес статистики ведёт на ту же группу');
-        $runner->assertSame(self::TODAY, $date, 'в адресе статистики стоит переданная дата');
-        $runner->assertSame(
-            'level=' . StatsRepository::LEVEL_YEARS,
-            $query,
-            'статистика открывается третьим уровнем — «весь учётный период»'
+        $runner->assertTrue(str_contains($html, 'Каркас работает'), 'Страница называет себя');
+        $runner->assertTrue(str_contains($html, '<td>PHP</td><td>' . PHP_VERSION . '</td>'), 'Версия PHP напечатана');
+        $runner->assertTrue(
+            str_contains($html, '<code>' . $config->directory() . '</code>'),
+            'Каталог настроек напечатан: по нему видно, что реквизиты лежат вне веб-корня'
+        );
+        $runner->assertTrue(
+            str_contains($html, 'бездействие до ' . self::idle($config) . ' с'),
+            'Срок бездействия сессии — тот же, что у приложения'
         );
 
-        // Латиница с пробелом: адрес обязан остаться одним куском.
-        $spaced = [
-            'Инструмент' => 'Духовые и ударные',
-            'Instrument' => 'Духовые и ударные',
-            'Ирм' => 'духовых и ударных',
-            'НормаОплаты' => 100.0,
-        ];
-        $spacedLinks = HealthController::groupLinks([$spaced], self::TODAY);
+        $runner->assertTrue(str_contains($html, 'Соединение установлено.'), 'Про соединение сказано словом, а не цветом');
+        $runner->assertTrue(str_contains($html, '<td>Сервер</td><td>' . self::VERSION . '</td>'), 'Версия сервера — та, что ответила база');
+        $runner->assertTrue(str_contains($html, '<code>' . self::SQL_MODE . '</code>'), 'Режим сессии напечатан целиком, а не сокращённо');
+        $runner->assertTrue(
+            str_contains($html, '<td>Таблиц в базе</td><td>' . self::TABLES . '</td>'),
+            'Число таблиц напечатано числом'
+        );
+
+        foreach (self::counts() as $table => $count) {
+            $runner->assertTrue(
+                str_contains($html, '<td>' . $table . '</td><td>' . $count . '</td>'),
+                'Строк в таблице «' . $table . '» — ' . $count
+            );
+        }
 
         $runner->assertTrue(
-            !str_contains($spacedLinks[0]['Сумма'], ' '),
-            'пробел в имени группы закодирован: «' . $spacedLinks[0]['Сумма'] . '»'
-        );
-        $runner->assertSame(
-            'Духовые и ударные',
-            rawurldecode(self::tail($spacedLinks[0]['Сумма'], url('/sum/'))),
-            'имя с пробелом читается из адреса обратно'
-        );
-        $runner->assertSame(
-            'Духовые и ударные',
-            rawurldecode(self::split(self::split(self::tail($spacedLinks[0]['Статистика'], url('/statistics/')), '?')[0], '/')[0]),
-            'имя с пробелом читается из адреса статистики обратно'
+            !str_contains($html, 'Соединение не установлено'),
+            'О беде не сказано там, где беды нет'
         );
     }
 
     /**
-     * Случаи на живых группах копии: каждая ссылка разбирается обратно и уходит в тот же слой,
-     * которым её открывает страница.
+     * Что видит человек, когда база не отвечает: слово о беде, её причина и что с этим делать.
+     *
+     * Причина печатается как есть: она нужна тому, кто пришёл на эту страницу, — иному она
+     * и не показана (право «Техобслуживание»).
      */
-    private static function live(CheckRunner $runner, PDO $pdo): void
+    private static function trouble(CheckRunner $runner, Config $config): void
     {
-        $repository = new GroupRepository($pdo);
-        $groups = $repository->all();
+        $runner->group('Диагностика: отказ соединения');
 
-        if ($groups === []) {
-            $runner->skip('Главная: ссылки на живых группах', 'в таблице Группы нет строк — сверять нечего');
+        $html = self::html($config, [
+            'ok' => false,
+            'error' => 'SQLSTATE[HY000] [1045] Access denied for user',
+            'version' => '',
+            'tables' => 0,
+            'sql_mode' => '',
+            'counts' => [],
+        ]);
 
-            return;
-        }
-
-        $links = HealthController::groupLinks($groups, self::TODAY);
-
-        $runner->assertSame(count($groups), count($links), 'на главной — все группы, ни одна не потеряна');
-        $runner->assertSame(
-            implode(' | ', array_column($groups, 'Ирм')),
-            implode(' | ', array_column($links, 'Название')),
-            'порядок и подписи групп — те же, что отдаёт слой'
+        $runner->assertTrue(str_contains($html, 'Соединение не установлено.'), 'Про отказ сказано словами');
+        $runner->assertTrue(
+            str_contains($html, 'SQLSTATE[HY000] [1045] Access denied for user'),
+            'Причина отказа напечатана: без неё страница бесполезна'
         );
-        // Адреса не повторяются: две одинаковые ссылки означали бы, что вторая группа недостижима.
-        $runner->assertSame(
-            count($links),
-            count(array_unique(array_column($links, 'Сумма'))),
-            'ссылки на сумму у групп не повторяются'
+        $runner->assertTrue(
+            str_contains($html, 'config/local.php'),
+            'И сказано, где искать реквизиты'
         );
+        $runner->assertTrue(!str_contains($html, 'Соединение установлено'), 'Успеха при отказе не объявляют');
+        $runner->assertTrue(!str_contains($html, '<td>Сервер</td>'), 'И чисел, которых не узнали, не печатают');
+        $runner->assertTrue(!str_contains($html, '<td>Таблиц в базе</td>'), 'Ни одной строки о базе, которой нет');
+    }
 
-        foreach ($groups as $index => $group) {
-            $ru = $group['Инструмент'];
-            $link = $links[$index] ?? null;
+    /**
+     * Реквизиты базы на странице не показываются: ни пароль, ни имя пользователя (§10).
+     *
+     * Проверяется на настоящих настройках — тех самых, которые и надо было бы спрятать. Пустое
+     * значение не проверяется вовсе: искать в разметке пустую строку бессмысленно, и такая
+     * проверка была бы зелёной всегда.
+     */
+    private static function secrets(CheckRunner $runner, Config $config): void
+    {
+        $runner->group('Диагностика: реквизиты базы');
 
-            if ($link === null) {
-                $runner->fail(
-                    'ссылка группы «' . $ru . '»',
-                    'в списке ссылок меньше строк, чем групп: группа без ссылки недостижима'
+        $html = self::html($config, [
+            'ok' => true,
+            'error' => '',
+            'version' => self::VERSION,
+            'tables' => self::TABLES,
+            'sql_mode' => self::SQL_MODE,
+            'counts' => self::counts(),
+        ]);
+
+        foreach (['db.password' => 'пароль базы', 'db.user' => 'имя пользователя базы'] as $key => $what) {
+            $secret = (string) $config->get($key, '');
+
+            if ($secret === '') {
+                $runner->skip(
+                    'Реквизит «' . $key . '»',
+                    'в настройках он пуст: искать нечего'
                 );
 
                 continue;
             }
 
-            $sumTail = self::tail($link['Сумма'], url('/sum/'));
-            $byLatin = $repository->byLatin(rawurldecode(self::split($sumTail, '?')[0]));
-
-            $runner->assertSame(
-                $ru,
-                $byLatin === null ? null : $byLatin['Инструмент'],
-                'ссылка на сумму открывает ту же группу: «' . $ru . '»'
-            );
-            $runner->assertSame(
-                '',
-                self::split($sumTail, '?')[1],
-                'в адресе суммы нет параметров: весь учётный период группы «' . $ru . '»'
-            );
             $runner->assertTrue(
-                !str_contains($link['Сумма'], ' '),
-                'адрес суммы без пробелов: «' . $ru . '»'
+                !str_contains($html, $secret),
+                'На странице нет ' . $what . ' — ни целиком, ни куском'
             );
+        }
 
-            [$path, $query] = self::split(self::tail($link['Статистика'], url('/statistics/')), '?');
-            [$latin, $date] = self::split($path, '/');
-            $statsGroup = $repository->byLatin(rawurldecode($latin));
+        // Имени базы на странице тоже нет: она показывает устройство системы, а не её реквизиты.
+        $name = (string) $config->get('db.name', '');
 
-            $runner->assertSame(
-                $ru,
-                $statsGroup === null ? null : $statsGroup['Инструмент'],
-                'ссылка на статистику открывает ту же группу: «' . $ru . '»'
-            );
-            $runner->assertTrue(
-                DateText::isDate($date),
-                'дата в адресе статистики — дата: «' . $date . '» у группы «' . $ru . '»'
-            );
-            $runner->assertSame(
-                'level=' . StatsRepository::LEVEL_YEARS,
-                $query,
-                'статистика группы «' . $ru . '» — третьим уровнем, «весь учётный период»'
-            );
+        if ($name !== '') {
+            $runner->assertTrue(!str_contains($html, $name), 'И имени базы на странице нет');
         }
     }
 
     /**
-     * Хвост адреса после общего начала: то, что осталось от ссылки, которую печатает главная.
+     * Чего на странице больше нет и что появилось вместо.
      *
-     * Общее начало берётся помощником `url()`, а не строкой: базовый путь у страницы и у прогона
-     * один и тот же, но задаётся он в одном месте, и второй копии ему не нужно.
+     * Список групп ушёл на `/settings/groups`: он стоял здесь временно, пока экрана не было,
+     * и вместе с ним ушли ссылки на сумму и статистику. Осталась заметка о главной — иначе
+     * с этой страницы некуда было бы понять, куда делась прежняя главная.
      */
-    private static function tail(string $address, string $prefix): string
+    private static function moved(CheckRunner $runner, Config $config): void
     {
-        return str_starts_with($address, $prefix) ? substr($address, strlen($prefix)) : '';
+        $runner->group('Диагностика: что ушло со страницы');
+
+        $html = self::html($config, [
+            'ok' => true,
+            'error' => '',
+            'version' => self::VERSION,
+            'tables' => self::TABLES,
+            'sql_mode' => self::SQL_MODE,
+            'counts' => self::counts(),
+        ]);
+
+        $runner->assertTrue(
+            !str_contains($html, url('/sum/')),
+            'Ссылок на сумму групп на странице нет: список ушёл на /settings/groups'
+        );
+        $runner->assertTrue(
+            !str_contains($html, url('/statistics/')),
+            'И ссылок на статистику тоже'
+        );
+        $runner->assertTrue(
+            str_contains($html, '<a href="' . url('/') . '">'),
+            'Заметка о главной на месте: с этой страницы видно, куда она делась'
+        );
+        $runner->assertTrue(
+            str_contains($html, '<a href="' . url('/_ping') . '">'),
+            'И проверка маршрута на месте'
+        );
+        $runner->assertTrue(
+            str_contains($html, '<a href="' . url('/_tests') . '">'),
+            'Проверки со страницы открываются'
+        );
     }
 
     /**
-     * Две части строки, разделённые первым вхождением разделителя; разделителя нет — вторая часть
-     * пустая.
+     * Живая база: разбор — тем же кодом, что у страницы, и напечатано то же, что разобрано.
      *
-     * Так разбираются адреса ссылок: «/» отделяет латиницу от даты, «?» — путь от параметров.
-     * Возвращаются обе части всегда: проверка не должна падать на чужом адресе — она должна
-     * показать, чем он не тот.
-     *
-     * @return array{string, string}
+     * Здесь важен не только разбор, но и то, что страница печатает именно его: числа берутся
+     * из ответа базы, а не из воздуха, и сверяются с разметкой, собранной из того же ответа.
      */
-    private static function split(string $value, string $separator): array
+    private static function live(CheckRunner $runner, PDO $pdo, Config $config): void
     {
-        $at = strpos($value, $separator);
+        $runner->group('Диагностика: живая база');
 
-        return $at === false
-            ? [$value, '']
-            : [substr($value, 0, $at), substr($value, $at + strlen($separator))];
+        $db = HealthController::inspect($pdo);
+
+        $runner->assertTrue($db['ok'], 'База копии отвечает: ' . ($db['error'] === '' ? 'без бед' : $db['error']));
+        $runner->assertTrue($db['version'] !== '', 'Версия сервера прочитана: «' . $db['version'] . '»');
+        $runner->assertTrue($db['tables'] > 0, 'Таблицы в базе есть: ' . $db['tables']);
+        $runner->assertSame(
+            HealthController::COUNTED,
+            array_keys($db['counts']),
+            'Числа собраны по всем таблицам списка, и ни одной лишней'
+        );
+
+        foreach ($db['counts'] as $table => $count) {
+            $runner->assertTrue($count >= 0, 'Строк в таблице «' . $table . '» — ' . $count);
+        }
+
+        $html = self::html($config, $db);
+
+        $runner->assertTrue(
+            str_contains($html, '<td>Сервер</td><td>' . $db['version'] . '</td>'),
+            'Напечатана та же версия, что ответила база'
+        );
+
+        foreach ($db['counts'] as $table => $count) {
+            $runner->assertTrue(
+                str_contains($html, '<td>' . $table . '</td><td>' . $count . '</td>'),
+                'И то же число строк в таблице «' . $table . '»'
+            );
+        }
+    }
+
+    // ─── Помощники ──────────────────────────────────────────────────────────────
+
+    /**
+     * Непредвиденная беда в случае — это непройденный случай, а не остановка всего прогона:
+     * остальные случаи ещё могут сказать своё.
+     */
+    private static function attempt(CheckRunner $runner, string $name, callable $body): void
+    {
+        try {
+            $body();
+        } catch (Throwable $e) {
+            $runner->fail($name, 'случай не выполнен: ' . $e->getMessage());
+        }
+    }
+
+    /**
+     * Разметка страницы, собранная настоящим видом.
+     *
+     * Общие значения — те же, что кладёт точка входа: срок бездействия сессии страница читает
+     * как обычную переменную, и без него она напечатала бы ноль (tests/Checks/SqlLogChecks.php).
+     *
+     * @param array{ok: bool, error: string, version: string, tables: int, sql_mode: string,
+     *              counts: array<string, int>} $db
+     */
+    private static function html(Config $config, array $db): string
+    {
+        $view = new View(dirname(__DIR__, 2) . '/views', 'layout.php', [
+            'sessionIdle' => self::idle($config),
+        ]);
+
+        return $view->renderPartial('health.php', ['config' => $config, 'db' => $db]);
+    }
+
+    /**
+     * Срок бездействия сессии — из тех же настроек, что читает точка входа (index.php).
+     */
+    private static function idle(Config $config): int
+    {
+        return (int) $config->get('app.session.idle', 1800);
     }
 }

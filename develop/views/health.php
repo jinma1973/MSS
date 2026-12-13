@@ -1,14 +1,21 @@
 <?php
 /**
- * Диагностическая страница каркаса. Удаляется, когда появятся настоящие экраны.
+ * Диагностика каркаса: /_health (architecture.md §16).
+ *
+ * Страница показывает устройство системы: версию PHP, базовый путь, каталог настроек,
+ * живость базы и её настройки. Право у неё «Техобслуживание», поэтому список групп, который
+ * стоял тут раньше, ушёл на /settings/groups — туда, где группы правят.
  *
  * @var \App\Support\Config\Config $config
  * @var array{ok: bool, error: string, version: string, tables: int, sql_mode: string, counts: array<string, int>} $db
- * @var list<array{Название: string, Сумма: string, Статистика: string}> $groups
  */
 
+// Каталог настроек и базовый путь берутся у самих настроек и у помощника адресов, а не
+// из констант точки входа: страница собирается и в вебе, и проверкой в консоли, где этих
+// констант нет (tests/Checks/HealthChecks.php).
 $docRoot = realpath((string) ($_SERVER['DOCUMENT_ROOT'] ?? ''));
-$cfgDir = realpath(APP_CONFIG_DIR);
+$cfgDir = realpath($config->directory());
+$base = rtrim(url(''), '/') ?: '/';
 $outside = $docRoot !== false && $cfgDir !== false
     && !str_starts_with($cfgDir . '/', $docRoot . '/');
 ?>
@@ -21,8 +28,8 @@ $outside = $docRoot !== false && $cfgDir !== false
 <tr><td>PHP</td><td><?= e(PHP_VERSION) ?></td></tr>
 <tr><td>SAPI</td><td><?= e(PHP_SAPI) ?></td></tr>
 <tr><td>Часовой пояс</td><td><?= e(date_default_timezone_get()) ?></td></tr>
-<tr><td>Базовый путь</td><td><code><?= e(APP_BASE === '' ? '/' : APP_BASE) ?></code></td></tr>
-<tr><td>Каталог настроек</td><td><code><?= e(APP_CONFIG_DIR) ?></code></td></tr>
+<tr><td>Базовый путь</td><td><code><?= e($base) ?></code></td></tr>
+<tr><td>Каталог настроек</td><td><code><?= e($config->directory()) ?></code></td></tr>
 <tr><td>Настройки вне веб-корня</td><td><?= $outside ? 'да' : 'НЕТ — проверить размещение' ?></td></tr>
 <tr><td>Режим отладки</td><td><?= $config->isDebug() ? 'включён' : 'выключен' ?></td></tr>
 <tr><td>Сессия</td><td><code><?= e(session_name()) ?></code>, бездействие до <?= (int) $sessionIdle ?> с</td></tr>
@@ -52,31 +59,10 @@ $outside = $docRoot !== false && $cfgDir !== false
 <p>Проверьте реквизиты в <code>config/local.php</code> и права пользователя БД на эту базу.</p>
 <?php endif; ?>
 
-<h2>Группы</h2>
-
-<?php // Список групп — временный, вместо страницы групп v2 (instruments.php): он нужен, чтобы
-// сверить новый расчёт со старым глазами, группой за группой. Подпись — «Ирм», как в v2
-// («Группа скрипок»), сумма открывается без параметров — это и есть весь учётный период. ?>
-<p class="note">Ссылки — на весь учётный период: у суммы отсутствующие даты и означают весь период
-группы, статистика открывается третьим уровнем («весь учётный период»). Так же называлась и вела
-себя страница групп в v2 — только там статистики рядом не было.</p>
-
-<?php if ($groups === []): ?>
-<p class="note">Список групп появится, когда база ответит.</p>
-<?php else: ?>
-<table>
-<tbody>
-<tr class="head"><td>Группа</td><td>Сумма</td><td>Статистика</td></tr>
-<?php foreach ($groups as $group): ?>
-<tr>
-<td>Группа <?= e($group['Название']) ?></td>
-<td><a href="<?= e($group['Сумма']) ?>">баллы за период</a></td>
-<td><a href="<?= e($group['Статистика']) ?>">весь учётный период</a></td>
-</tr>
-<?php endforeach; ?>
-</tbody>
-</table>
-<?php endif; ?>
+<?php // У главной теперь своё дело — переход на учёт своей группы, — и она не диагностика,
+// поэтому диагностика стоит отдельным адресом: /_health (§16). ?>
+<p class="note">Главная: <a href="<?= e(url('/')) ?>"><?= e(url('/')) ?></a> — переход на учёт
+своей группы; сама главная ничего не показывает.</p>
 
 <p class="note">Проверка маршрута: <a href="<?= e(url('/_ping')) ?>"><?= e(url('/_ping')) ?></a></p>
 

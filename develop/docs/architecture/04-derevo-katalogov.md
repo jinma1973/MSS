@@ -23,10 +23,12 @@
       day.js                 (дальше) инлайн из edit_day.php v2, только ASCII
     src/
       .htaccess              прямой доступ закрыт
-      Http/Controller/       тонкие контроллеры: HealthController, TestsController, DayController (экран дня),
+      Http/Controller/       тонкие контроллеры: HomeController (главная: переход на учёт своей группы),
+                             HealthController (диагностика `/_health`), TestsController, DayController (экран дня),
                              SumController (сумма за период: три вида), StatsController (экран
                              статистики: уровень, столбцы, клетки, итоги), LoginController (вход
-                             и выход), SettingsUsersController («Музыканты группы»)
+                             и выход), SettingsUsersController («Музыканты группы»),
+                             SettingsGroupsController («Группы»)
       Http/Middleware/       DevGateway — шлюз разработки; AuthGate — право маршрута и охват
                              группы (§5, решение 67)
       Infrastructure/Database/  Connection — PDO; SqlLog — счётчик запросов (текст и время),
@@ -66,8 +68,8 @@
       day/                   экран дня: show.php (день), calendar.php (месяц), edit.php (форма правки)
       sum/                   экран суммы: show.php (таблица, дни и часы, слова), diagram.php (картинка)
       statistics/            экран статистики: show.php (блоки столбцов, клетки, итоги)
-      settings/              users.php — «Музыканты группы» (дальше: groups.php, group.php, params.php,
-                             maintenance.php)
+      settings/              users.php — «Музыканты группы», groups.php — «Группы» (дальше: group.php,
+                             params.php, maintenance.php)
       errors/                отказ 403, «не найдено» 404, ошибка 500
       gateway/               шлюз разработки: form.php, denied.php, not-configured.php
       (дальше) corrections/  history/
@@ -82,13 +84,16 @@
                              и StatisticsChecks_Helpers (экран статистики: уровень из адреса,
                              блоки и частичные итоги, клетки, разметка), CalendarChecks (сетка
                              месяца, состояние дня, календарь в базе), GroupChecks, MetaChecks,
-                             SettingsChecks, HealthChecks (главная: ссылки групп), AuthChecks
+                             SettingsChecks, HealthChecks (диагностика: разметка, отказ соединения,
+                             реквизиты базы, что ушло со страницы, живая база копии), AuthChecks
                              (вход, права, сессия), UserAdminChecks («Музыканты группы»),
+                             GroupAdminChecks («Группы»),
                              SqlLogChecks (подвал: выключатели, счёт, разметка, соединение)
       Support/               CheckRunner — прогон без зависимостей
       run.php                консольный прогон (CLI PHP по SSH)
       progon.sh              тот же прогон целиком (PHPStan и случаи) короткой командой
-    tools/                   password.php — выдача пароля из консоли (удаляется вместе с админ-экранами);
+    tools/                   password.php — выдача пароля из консоли (остаётся пока, заказчик
+                             12.12.2026, решение 79, §15);
                              schema.php и schema.sh — чтение схемы базы
     docs/                    эта записка
       00-nachalo-raboty.md   точка входа: что читать, правила, команды, где мы сейчас
@@ -122,5 +127,7 @@
 2. В `local.php` вписать пароль БД и свой пароль шлюза. Пока пароль шлюза пуст, раздел закрыт
    и объясняет, что делать.
 3. Выгрузить `develop/` в `www/develop/` (без `docs/`).
-4. Открыть `https://orchestra.host.ru/develop/`: шлюз спросит пароль, затем покажет диагностику —
-   версию PHP, найденный каталог настроек, соединение с БД и число строк в ключевых таблицах.
+4. Открыть `https://orchestra.host.ru/develop/`: шлюз спросит пароль, затем главная переведёт
+   на учёт своей группы (`/sum/{своя группа}`), а если своей группы не видно — на форму входа.
+   Диагностика каркаса — на своём адресе `/_health` (право «Техобслуживание»): версия PHP,
+   найденный каталог настроек, соединение с БД и число строк в ключевых таблицах.

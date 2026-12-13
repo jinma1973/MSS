@@ -28,6 +28,7 @@ use App\Tests\Checks\DayChecks;
 use App\Tests\Checks\DayEditChecks;
 use App\Tests\Checks\DaySaveChecks;
 use App\Tests\Checks\DayScreenChecks;
+use App\Tests\Checks\GroupAdminChecks;
 use App\Tests\Checks\GroupChecks;
 use App\Tests\Checks\HealthChecks;
 use App\Tests\Checks\MetaChecks;
@@ -248,10 +249,11 @@ if ($wanted('StatisticsChecks')) {
     StatisticsChecks::run($runner, $pdo);
 }
 
-// Главная — после экранов: она печатает ссылки на сумму и статистику, и проверяются эти ссылки
-// тем же слоем, которым их открывает страница.
+// Диагностика — после экранов: она показывает устройство системы и разбирает базу теми же
+// запросами, какими это делает страница. Настройки ей нужны затем же, зачем экрану дня: она
+// читает срок бездействия сессии и проверяет, что реквизитов базы на странице нет.
 if ($wanted('HealthChecks')) {
-    HealthChecks::run($runner, $pdo);
+    HealthChecks::run($runner, $pdo, $config);
 }
 
 // Вход, права и сессия — после экранов: случаи заводят выдуманных музыкантов в копии базы
@@ -265,6 +267,13 @@ if ($wanted('AuthChecks')) {
 // набор, потому что проверяет то, на чём стоят все предыдущие проверки.
 if ($wanted('UserAdminChecks')) {
     UserAdminChecks::run($runner, $pdo);
+}
+
+// Экран «Группы» — после музыкантов: он заводит свою группу для проверки записи и убирает её
+// за собой в любом случае, а чужие группы не трогает вовсе. Идёт до счётчика запросов: тот
+// замыкает набор, потому что проверяет то, на чём стоят все предыдущие проверки.
+if ($wanted('GroupAdminChecks')) {
+    GroupAdminChecks::run($runner, $pdo);
 }
 
 // Счётчик запросов — последним: он проверяет и каркас страницы, и само соединение, то есть то,

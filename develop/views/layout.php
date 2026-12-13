@@ -12,6 +12,7 @@
  * @var \App\Infrastructure\Database\SqlLog|null $sqlLog счётчик запросов к базе (§16);
  *     приходит общим данным вида из точки входа, у остальных потребителей его нет
  */
+use App\Domain\Auth\Rights;
 use App\Domain\Auth\User;
 use App\Infrastructure\Database\SqlLog;
 use App\Support\View\Format;
@@ -40,6 +41,28 @@ use App\Support\View\Format;
 <div class="user">Пользователь: <?= e($user->name() . ' ' . $user->surname()) ?> (<?= e($user->group()) ?>)
 <span class="session">до конца сессии <span id="session-timer">&mdash;</span>
 <a href="<?= e(url('/logout')) ?>">выход</a></span></div>
+<?php
+// Меню (§16). Пунктов ровно столько, сколько экранов есть сегодня, и каждый показывается тому,
+// у кого есть на него право: список, где половина ссылок ведёт к отказу, — не меню, а проверка
+// прав на человеке. Права спрашиваются у того же User, которым уже распорядился шлюз: второго
+// разбора прав в разметке не заводится.
+//
+// «Мой учёт» — это главная: она же и открывает сумму своей группы, а кому открывать нечего —
+// главная отправит на форму входа. Владельцу «Техобслуживания» видны его экраны, администратору
+// группы — свои; оба права бывают у одного человека, и это не ошибка: старшинства прав нет,
+// они разные (решение 74).
+?>
+<p class="menu">
+<a href="<?= e(url('/')) ?>">Мой учёт</a>
+<?php if ($user->can(Rights::ADMIN)): ?>
+· <a href="<?= e(url('/settings/users')) ?>">Музыканты</a>
+<?php endif; ?>
+<?php if ($user->can(Rights::SERVICE)): ?>
+· <a href="<?= e(url('/settings/groups')) ?>">Группы</a>
+· <a href="<?= e(url('/_tests')) ?>">Проверки</a>
+· <a href="<?= e(url('/_health')) ?>">Диагностика</a>
+<?php endif; ?>
+</p>
 <hr>
 <p class="session_warning" id="session-warning" hidden>Сессия заканчивается: если вы что-то заполнили, сохраните это сейчас — после окончания срока страница попросит войти заново.</p>
 <?php endif; ?>

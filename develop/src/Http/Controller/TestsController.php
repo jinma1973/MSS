@@ -13,6 +13,7 @@ use App\Tests\Checks\DayChecks;
 use App\Tests\Checks\DayEditChecks;
 use App\Tests\Checks\DaySaveChecks;
 use App\Tests\Checks\DayScreenChecks;
+use App\Tests\Checks\GroupAdminChecks;
 use App\Tests\Checks\GroupChecks;
 use App\Tests\Checks\HealthChecks;
 use App\Tests\Checks\MetaChecks;
@@ -92,15 +93,18 @@ final class TestsController
         DaySaveChecks::run($runner, $pdo);
         SumScreenChecks::run($runner, $pdo);
         StatisticsChecks::run($runner, $pdo);
-        // Главная — после экранов: она печатает ссылки на них, и проверяются эти ссылки тем же
-        // слоем, которым их открывает страница.
-        HealthChecks::run($runner, $pdo);
+        // Диагностика — после экранов: она показывает устройство системы, и проверяется тем же
+        // разбором базы, каким пользуется сама.
+        HealthChecks::run($runner, $pdo, $this->config);
         // Вход, права и сессия — после экранов: случаи заводят выдуманных музыкантов в копии базы
         // и убирают за собой, а экраны считают музыкантов и дни, и чужих строк им видеть не надо.
         AuthChecks::run($runner, $pdo);
         // Экран «Музыканты группы» — после входа: он открывается правом «Администрирование»,
         // а случаи заводят своих выдуманных людей и убирают их за собой.
         UserAdminChecks::run($runner, $pdo);
+        // Экран «Группы» — после музыкантов: он заводит свою группу для проверки записи
+        // и убирает её за собой в любом случае, а чужие группы не трогает вовсе.
+        GroupAdminChecks::run($runner, $pdo);
         // Счётчик запросов — последним: он проверяет и каркас, и само соединение, то есть то,
         // на чём стоят все предыдущие проверки.
         SqlLogChecks::run($runner, $pdo, $db);
