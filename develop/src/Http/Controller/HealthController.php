@@ -56,6 +56,9 @@ final class HealthController
 
     /**
      * Соединение — со счётчиком запросов (§16): запросы этой страницы попадают в её же подвал.
+     *
+     * @return array{ok: bool, error: string, version: string, tables: int, sql_mode: string,
+     *               counts: array<string, int>}
      */
     private function probeDatabase(): array
     {

@@ -208,6 +208,8 @@ final class SettingsGroupsController
 
     /**
      * Экран целиком: список, числа за группами и слово о прошлом действии.
+     *
+     * @param list<string> $errors
      */
     private function screen(array $errors = [], int $status = 200): void
     {

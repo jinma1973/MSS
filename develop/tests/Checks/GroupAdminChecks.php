@@ -294,7 +294,21 @@ final class GroupAdminChecks
         $runner->group('Главная: адрес учёта');
 
         $runner->assertSame('/login', HomeController::address(null), 'Без группы главная ведёт на форму входа');
-        $runner->assertSame('/sum/Скрипка', HomeController::address('Скрипка'), 'С группой — на сумму своей группы');
+        // Адрес — правило, а не строка: имя группы в нём закодировано (правило одно на всё
+        // приложение — адрес дня, ссылки списка групп), поэтому имя читается из адреса обратно,
+        // а не сравнивается со строкой, написанной здесь же.
+        $sum = HomeController::address('Скрипка');
+
+        $runner->assertSame(
+            '/sum/',
+            substr($sum, 0, strlen('/sum/')),
+            'С группой главная ведёт на сумму группы, а не на форму входа'
+        );
+        $runner->assertSame(
+            'Скрипка',
+            rawurldecode(substr($sum, strlen('/sum/'))),
+            'С группой — на сумму своей группы: имя читается из адреса обратно'
+        );
         $runner->assertSame(
             '/sum/' . rawurlencode('Духовые и ударные'),
             HomeController::address('Духовые и ударные'),
@@ -587,7 +601,7 @@ final class GroupAdminChecks
      * Переименование: за новым русским именем уезжает всё, что за группой стояло.
      *
      * Это главный случай захода. Имя группы — первичный ключ, и часть таблиц связана с ним
-     * ключами (`Музанты` — каскадом), а часть не связана вовсе (`Дни`). Проверяется поэтому
+     * ключами (`Музыканты` — каскадом), а часть не связана вовсе (`Дни`). Проверяется поэтому
      * и то, и другое: музыканты переезжают сами, дни — работой слоя.
      */
     private static function renamed(CheckRunner $runner, PDO $pdo): void
@@ -635,8 +649,8 @@ final class GroupAdminChecks
         $runner->assertSame(null, $groups->byRussian(self::GROUP), 'Под старым именем группы больше нет');
         $runner->assertSame(null, $groups->byLatin(self::LATIN), 'И старый адрес больше никуда не ведёт');
 
-        $runner->assertSame(1, self::count($pdo, 'Музанты', self::RENAMED), 'Музыканты уехали за группой каскадом ключа (§9)');
-        $runner->assertSame(0, self::count($pdo, 'Музанты', self::GROUP), 'И под старым именем не остались');
+        $runner->assertSame(1, self::count($pdo, 'Музыканты', self::RENAMED), 'Музыканты уехали за группой каскадом ключа (§9)');
+        $runner->assertSame(0, self::count($pdo, 'Музыканты', self::GROUP), 'И под старым именем не остались');
 
         if ($day) {
             $runner->assertSame(
@@ -737,7 +751,7 @@ final class GroupAdminChecks
         $runner->assertSame(
             false,
             $groups->remove(self::RENAMED),
-            'Группу с музыкантами не даёт убрать база: у «Музанты» ключ объявлен ON DELETE RESTRICT (§9)'
+            'Группу с музыкантами не даёт убрать база: у «Музыканты» ключ объявлен ON DELETE RESTRICT (§9)'
         );
         $runner->assertTrue($groups->byRussian(self::RENAMED) !== null, 'Отказ ничего не убрал: группа на месте');
 
@@ -746,7 +760,7 @@ final class GroupAdminChecks
             $musicians->remove(self::RENAMED, self::SURNAME, self::NAME),
             'Человек убран из группы'
         );
-        $runner->assertSame(0, self::count($pdo, 'Музанты', self::RENAMED), 'Людей у группы не осталось');
+        $runner->assertSame(0, self::count($pdo, 'Музыканты', self::RENAMED), 'Людей у группы не осталось');
 
         $runner->assertSame(true, $groups->remove(self::RENAMED), 'Пустая группа убирается');
         $runner->assertSame(null, $groups->byRussian(self::RENAMED), 'Убранной группы в списке нет');
@@ -776,10 +790,38 @@ final class GroupAdminChecks
             );
         }
 
-        $runner->assertTrue(
-            !in_array('Музанты', GroupRepository::CARRIED, true),
-            '«Музанты» в переносе нет: за неё это делает внешний ключ, а дважды одно и то же имя не переносят (§9)'
+        // Каскад и ручной перенос пересекаться не должны: имя таблицы с ключом `ON UPDATE CASCADE`
+        // уезжает за группой само, и переносить его ещё раз значило бы делать одно дело дважды.
+        // Список каскадных таблиц берётся у базы: спрашивать про ключи надо у неё, а не у списка,
+        // написанного здесь же (иначе проверка повторяла бы правило слоя, а не сверяла его).
+        $runner->assertSame(
+            [],
+            array_intersect(self::cascaded($pdo), GroupRepository::CARRIED),
+            'Таблицы с каскадным ключом в переносе не значатся: «Музыканты» уезжает за группой сама (§9)'
         );
+    }
+
+    /**
+     * Таблицы, у которых ключ на «Группы» объявлен каскадом, — по объявлению самой базы.
+     *
+     * @return list<string>
+     */
+    private static function cascaded(PDO $pdo): array
+    {
+        $statement = $pdo->query(
+            'SELECT TABLE_NAME FROM information_schema.REFERENTIAL_CONSTRAINTS'
+            . " WHERE CONSTRAINT_SCHEMA = DATABASE() AND REFERENCED_TABLE_NAME = 'Группы'"
+            . " AND UPDATE_RULE = 'CASCADE'"
+        );
+
+        if ($statement === false) {
+            return [];
+        }
+
+        /** @var array<int, mixed> $values */
+        $values = $statement->fetchAll(PDO::FETCH_COLUMN);
+
+        return array_map(static fn (mixed $value): string => (string) $value, $values);
     }
 
     // ─── Помощники случаев на базе ──────────────────────────────────────────────
@@ -844,7 +886,7 @@ final class GroupAdminChecks
     private static function clear(PDO $pdo): void
     {
         foreach (self::MINE as $name) {
-            foreach (['Музанты', 'Дни', 'Группы'] as $table) {
+            foreach (['Музыканты', 'Дни', 'Группы'] as $table) {
                 try {
                     $statement = $pdo->prepare('DELETE FROM ' . $table . ' WHERE Инструмент = ?');
                     $statement->execute([$name]);
