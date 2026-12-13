@@ -7,6 +7,7 @@ use App\Domain\Group\GroupNorm;
 use App\Http\Controller\SettingsGroupController;
 use App\Infrastructure\Database\GroupRepository;
 use App\Support\View\View;
+use App\Tests\Support\CheckRunner;
 use PDO;
 use Throwable;
 
