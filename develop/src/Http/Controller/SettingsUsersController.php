@@ -341,7 +341,7 @@ final class SettingsUsersController
             Flash::take(),
             $errors,
             ['Фамилия' => $user->surname(), 'Имя' => $user->name()],
-        ) + ['csrf' => Csrf::token()], $status);
+        ), $status);
     }
 
     /**

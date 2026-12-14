@@ -86,7 +86,7 @@ final class DevGateway
 
         $this->view->render(
             'gateway/form.php',
-            ['error' => $error, 'csrf' => Csrf::token()],
+            ['error' => $error],
             $error === null ? 200 : 401
         );
 

@@ -246,7 +246,7 @@ final class SettingsGroupController
             Flash::take(),
             $errors,
             $user->can(Rights::SERVICE),
-        ) + ['csrf' => Csrf::token()], $status);
+        ), $status);
     }
 
     /**
