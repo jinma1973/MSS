@@ -24,9 +24,13 @@ use PDOException;
  * норма — деньги группы, а не устройство системы, поэтому право здесь «Администрирование»,
  * то же, что у музыкантов, и то же «своё»: администратор альтов в виолончелях никто.
  *
- * Группы в адресе нет вовсе, и это главное правило экрана: она берётся у вошедшего
- * (`User::group()`), а не из запроса. Подставить чужую нечем — ни адресом, ни полем формы, —
- * поэтому «правлю свою группу» здесь не проверка, а устройство (§16).
+ * Группа — **в адресе** (решение 83): `/settings/group` — своя группа, `/settings/group/{латиница}` —
+ * названная. Без группы берётся своя (`User::group()`), и это не украшение: старые ссылки и закладки
+ * продолжают работать, а второго правила «группа из сессии» не заводится — сессия о группе ничего
+ * не знает (§16). Чужую группу открывает тому, у кого есть «АдминистрированиеЧужой» (решение 84),
+ * и открывает то же самое, только над другой группой: правила одни. Латиницу в имя группы переводит
+ * шлюз, он же кладёт готовое имя в общие значения вида, и здесь оно только читается — второго
+ * перевода в приложении нет.
  *
  * Что экран делает и чего не делает:
  *
@@ -44,9 +48,9 @@ use PDOException;
  * и на экране, и в слове после сохранения: иначе первое же изменение нормы выглядело бы
  * как «данные не пересчитались».
  *
- * Ответ на действие — перенаправление на тот же экран (Post/Redirect/Get, как у музыкантов
- * и групп): обновление страницы не должно повторять запись. Слово о сделанном уезжает
- * одноразовым словом сессии.
+ * Ответ на действие — перенаправление на **тот же** экран (Post/Redirect/Get, как у музыкантов
+ * и групп): обновление страницы не должно повторять запись. «Тот же» — значит с той же группой:
+ * страница о чужой группе возвращается к чужой. Слово о сделанном уезжает одноразовым словом сессии.
  *
  * Разметки здесь нет — она в `views/settings/group.php`, и собирает её `screenData`: функция
  * нарочно чистая (ни соединения, ни настроек внутри), чтобы разметку можно было проверить
@@ -55,6 +59,11 @@ use PDOException;
  */
 final class SettingsGroupController
 {
+    /**
+     * Адрес экрана: группы в нём нет — она приписывается, когда страница её называет (решение 83).
+     */
+    private const ADDRESS = '/settings/group';
+
     /** Форма пришла не с этой страницы или устарела: разбирать её нельзя (§10). */
     private const STALE_FORM = 'Форма устарела: страница открывалась заново, действие не выполнено. Повторите его.';
 
@@ -86,23 +95,28 @@ final class SettingsGroupController
     }
 
     /**
-     * Экран: GET /settings/group.
+     * Экран: GET /settings/group и GET /settings/group/{группа}.
      */
-    public function index(): void
+    public function index(array $params = []): void
     {
         $this->screen();
     }
 
     /**
-     * Действие: POST /settings/group. Адрес один, действие одно — сохранить норму; имя кнопки
-     * всё равно читается, как у соседних экранов: у формы должно быть названо то, что она делает,
-     * а не угадано по адресу (§5).
+     * Действие: POST /settings/group и POST /settings/group/{группа}. Адрес один, действие одно —
+     * сохранить норму; имя кнопки всё равно читается, как у соседних экранов: у формы должно быть
+     * названо то, что она делает, а не угадано по адресу (§5).
+     *
+     * @param array<string, string> $params
      */
-    public function action(): void
+    public function action(array $params = []): void
     {
         $user = $this->viewer();
 
-        if ($user === null || !$user->can(Rights::ADMIN)) {
+        if ($user === null) {
+            // Право маршрута уже спрошено шлюзом — здесь только «а кто вообще смотрит».
+            // Отдельной проверки «Администрирования» нет нарочно: держатель «Техобслуживания»
+            // проходит по старшинству (решение 85), и второй такое право проверил бы мимо него.
             $this->forbidden();
 
             return;
@@ -116,12 +130,13 @@ final class SettingsGroupController
             return;
         }
 
+        $group = $this->page();
         $pdo = Connection::create((array) $this->config->get('db', []), $this->sqlLog);
         $groups = new GroupRepository($pdo);
 
         try {
             $word = match ((string) ($_POST['action'] ?? '')) {
-                'save' => $this->store($groups, $user->group()),
+                'save' => $this->store($groups, $group),
                 default => self::NO_ACTION,
             };
         } catch (PDOException $e) {
@@ -132,7 +147,7 @@ final class SettingsGroupController
         }
 
         Flash::put($word);
-        self::redirect('/settings/group');
+        self::redirect($this->address());
     }
 
     /**
@@ -151,13 +166,17 @@ final class SettingsGroupController
      * ему сказано про имена группы. Право спрашивается у того же User, которым распорядился шлюз:
      * второго разбора прав в разметке не заводится.
      *
+     * `address` — адрес этой самой страницы вместе с группой (решение 83). По нему уходит форма:
+     * иначе запись о чужой группе легла бы в свою, а норма — это деньги, и ошибиться ею нельзя.
+     *
      * @param array{Инструмент: string, Instrument: string, Ирм: string, НормаОплаты: float|null} $group
      * @param list<string> $errors
      *
-     * @return array{title: string, group: array{Инструмент: string, Instrument: string, Ирм: string, НормаОплаты: float|null}, norm: string, flash: string|null, errors: list<string>, canRename: bool}
+     * @return array{title: string, group: array{Инструмент: string, Instrument: string, Ирм: string, НормаОплаты: float|null}, address: string, norm: string, flash: string|null, errors: list<string>, canRename: bool}
      */
     public static function screenData(
         array $group,
+        string $address,
         ?string $flash,
         array $errors,
         bool $canRename,
@@ -165,6 +184,7 @@ final class SettingsGroupController
         return [
             'title' => 'Группа «' . $group['Инструмент'] . '»',
             'group' => $group,
+            'address' => $address,
             'norm' => GroupNorm::machine($group['НормаОплаты']),
             'flash' => $flash,
             'errors' => $errors,
@@ -211,11 +231,12 @@ final class SettingsGroupController
     }
 
     /**
-     * Экран целиком: своя группа, её норма и слово о прошлом действии.
+     * Экран целиком: группа страницы, её норма и слово о прошлом действии.
      *
-     * Группы вошедшего может не оказаться в базе: её переименовали или убрали, пока страница была
-     * открыта. Тогда показать нечего, и ответ — 404, как у дня и суммы: страница, которая «есть»,
-     * но ничего не значит, хуже честного «не найдено».
+     * Группы, о которой страница, может не оказаться в базе: её переименовали или убрали, пока
+     * страница была открыта, — а названной в адресе группы может не быть и вовсе. Тогда показать
+     * нечего, и ответ — 404, как у дня и суммы: страница, которая «есть», но ничего не значит,
+     * хуже честного «не найдено».
      *
      * @param list<string> $errors
      */
@@ -230,12 +251,12 @@ final class SettingsGroupController
         }
 
         $pdo = Connection::create((array) $this->config->get('db', []), $this->sqlLog);
-        $group = (new GroupRepository($pdo))->byRussian($user->group());
+        $group = (new GroupRepository($pdo))->byRussian($this->page());
 
         if ($group === null) {
             $this->view->render('errors/404.php', [
                 'title' => 'Группа не найдена',
-                'path' => '/settings/group',
+                'path' => $this->address(),
             ], 404);
 
             return;
@@ -243,6 +264,7 @@ final class SettingsGroupController
 
         $this->view->render('settings/group.php', self::screenData(
             $group,
+            $this->address(),
             Flash::take(),
             $errors,
             $user->can(Rights::SERVICE),
@@ -250,11 +272,43 @@ final class SettingsGroupController
     }
 
     /**
+     * Группа страницы — русское имя: из адреса, а если адрес её не назвал — своя (решение 83).
+     *
+     * Переводит латиницу в имя группы шлюз, и он же кладёт готовое имя в общие значения вида:
+     * второго перевода в приложении нет. Здесь оно только читается — и читается вместо
+     * `User::group()`, потому что страница может говорить и о чужой группе.
+     */
+    private function page(): string
+    {
+        $group = $this->view->shared('pageGroup');
+
+        if (is_string($group) && $group !== '') {
+            return $group;
+        }
+
+        return (string) ($this->viewer()?->group() ?? '');
+    }
+
+    /**
+     * Адрес этой страницы: тот же, каким он пришёл, — с группой, если она в адресе была (решение 83).
+     *
+     * Туда же уходит форма и туда же страница возвращается после действия: иначе норма легла бы
+     * в свою группу, а страница была про чужую.
+     */
+    private function address(): string
+    {
+        $latin = $this->view->shared('pageLatin');
+
+        return is_string($latin) && $latin !== ''
+            ? self::ADDRESS . '/' . rawurlencode($latin)
+            : self::ADDRESS;
+    }
+
+    /**
      * Кто смотрит страницу, или `null`, если вход не спрашивали.
      *
      * Пусто бывает только там, где контроллер звали без шлюза (прогон, выдуманные случаи): у самого
-     * экрана право «Администрирование» стоит маршрутом, и без вошедшего сюда не попадают. Группа
-     * берётся отсюда же — из вошедшего, а не из запроса, и это и есть правило «только своя группа».
+     * экрана право «Администрирование» стоит маршрутом, и без вошедшего сюда не попадают.
      */
     private function viewer(): ?User
     {

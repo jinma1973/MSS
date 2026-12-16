@@ -72,8 +72,9 @@
       day/                   экран дня: show.php (день), calendar.php (месяц), edit.php (форма правки)
       sum/                   экран суммы: show.php (таблица, дни и часы, слова), diagram.php (картинка)
       statistics/            экран статистики: show.php (блоки столбцов, клетки, итоги)
-      settings/              users.php — «Музыканты группы», groups.php — «Группы», group.php —
-                             «Группа» (дальше: params.php, maintenance.php)
+      settings/              users.php — «Музыканты группы», card.php — карточка человека (старшие
+                             права), groups.php — «Группы», group.php — «Группа»
+                             (дальше: params.php, maintenance.php)
       errors/                отказ 403, «не найдено» 404, ошибка 500
       gateway/               шлюз разработки: form.php, denied.php, not-configured.php
       (дальше) corrections/  history/

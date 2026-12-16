@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace App\Tests\Checks;
 
+use App\Domain\Auth\Rights;
 use App\Http\Controller\SettingsUsersController;
 use App\Infrastructure\Database\GroupRepository;
 use App\Infrastructure\Database\MusicianRepository;
@@ -82,6 +83,7 @@ final class UserAdminChecks
     {
         try {
             self::markup($runner);
+            self::card($runner);
         } catch (Throwable $e) {
             // Разметка не зависит ни от базы, ни от настроек: сломаться здесь может только шаблон.
             $runner->group('Экран «Музыканты»: разметка');
@@ -109,12 +111,11 @@ final class UserAdminChecks
     {
         $runner->group('Экран «Музыканты»: разметка');
 
+        $address = url('/settings/users');
         $html = self::html(self::markupRows(), ['В отпуске', 'На больничном', 'ОК'], null, [], [
             'Фамилия' => 'Иванов',
             'Имя' => 'Иван',
-        ]);
-
-        $address = url('/settings/users');
+        ], $address);
 
         $runner->assertTrue(
             str_contains($html, '<span class="h">Музыканты группы «' . self::GROUP . '»</span>'),
@@ -140,6 +141,21 @@ final class UserAdminChecks
         $runner->assertTrue(str_contains($html, '<form id="u1" method="post" action="' . $address . '">'), 'У второй строки своя форма');
         $runner->assertTrue(str_contains($html, 'name="key_surname" type="hidden" value="Петров"'), 'Ключ человека уезжает скрытым полем');
         $runner->assertTrue(str_contains($html, 'name="key_name" type="hidden" value="Пётр"'), 'Ключ человека уезжает скрытым полем — и имя');
+
+        // «Права» ведут на карточку человека: адрес экрана вместе с его группой и ключ человека
+        // в кодировке. Так правящий старшие права попадает в ту же группу, о которой страница,
+        // а не в свою (решения 83 и 86). Кириллица в адресе карточки закодирована (§13).
+        $card = $address . '/' . rawurlencode('Петров') . '/' . rawurlencode('Пётр');
+
+        $runner->assertTrue(
+            str_contains($html, '<a href="' . $card . '">Права</a>'),
+            'Ссылка «Права» ведёт на карточку человека: адрес экрана и его ключ'
+        );
+        $runner->assertSame(2, substr_count($html, '>Права</a>'), 'И есть она у каждой строки: старшие права видит всякий');
+        $runner->assertTrue(
+            !str_contains($html, $address . '/Петров'),
+            'Кириллица в адресе карточки закодирована, а не оставлена как есть (§13)'
+        );
 
         // Себя из группы не убирают: право читается из базы на каждом запросе, вернуть его некому.
         $runner->assertSame(1, substr_count($html, 'value="remove"'), 'Кнопка «убрать» есть только у чужой строки');
@@ -187,7 +203,7 @@ final class UserAdminChecks
         $withWords = self::html(self::markupRows(), ['ОК'], 'Пароль выдан — Цех4.', ['Не сохранено: занято имя.'], [
             'Фамилия' => 'Иванов',
             'Имя' => 'Иван',
-        ]);
+        ], $address);
         $runner->assertTrue(str_contains($withWords, '<p class="success">Пароль выдан — Цех4.</p>'), 'Слово о сделанном видно');
         $runner->assertTrue(str_contains($withWords, '<p class="error">Не сохранено: занято имя.</p>'), 'Отказ виден на экране');
 
@@ -196,25 +212,181 @@ final class UserAdminChecks
             'Фамилия' => '<b>Фамилия</b>', 'Имя' => 'Имя', 'Отчество' => '', 'Статус' => 'ОК',
             'Учёт' => 0, 'Email' => '', 'Телефон' => '', 'Просмотр' => 0, 'Изменение' => 0,
             'Администрирование' => 0, 'Техобслуживание' => 0, 'ПарольЗадан' => false,
-        ]], ['ОК'], '<i>злое слово</i>', ['<i>ошибка</i>'], ['Фамилия' => 'Никто', 'Имя' => 'Никто']);
+        ]], ['ОК'], '<i>злое слово</i>', ['<i>ошибка</i>'], ['Фамилия' => 'Никто', 'Имя' => 'Никто'], $address);
         $runner->assertTrue(str_contains($escaped, 'value="&lt;b&gt;Фамилия&lt;/b&gt;"'), 'Строка человека уезжает экранированной');
         $runner->assertTrue(str_contains($escaped, '&lt;i&gt;злое слово&lt;/i&gt;'), 'И слово — тоже');
         $runner->assertTrue(str_contains($escaped, '&lt;i&gt;ошибка&lt;/i&gt;'), 'И отказ — тоже');
         $runner->assertTrue(!str_contains($escaped, '<i>злое слово</i>'), 'Разметки в слове не остаётся');
 
         // Пустая группа: таблицы нет вовсе, и это сказано словами.
-        $empty = self::html([], ['ОК'], null, [], ['Фамилия' => 'Иванов', 'Имя' => 'Иван']);
+        $empty = self::html([], ['ОК'], null, [], ['Фамилия' => 'Иванов', 'Имя' => 'Иван'], $address);
         $runner->assertTrue(str_contains($empty, 'В группе «' . self::GROUP . '» пока никого нет.'), 'Пустая группа названа словом');
         $runner->assertTrue(!str_contains($empty, '<table'), 'Пустой таблицы на экране нет');
         $runner->assertTrue(!str_contains($empty, 'value="remove"'), 'И убирать некого');
     }
 
     /**
+     * Разметка карточки человека — там, где выдаются старшие права (решения 84 и 86).
+     *
+     * Проверяется то, что видит человек: пять галочек — у держателя «Техобслуживания», слова —
+     * у остальных (формы при этом нет вовсе), ключ человека идёт адресом, а не скрытым полем,
+     * и своя карточка названа своей. Галочек младших прав и полей ФИО здесь нет и быть не должно:
+     * карточка читает ровно пять колонок из пяти, иначе сохранение затирало бы то, что не показало.
+     */
+    private static function card(CheckRunner $runner): void
+    {
+        $runner->group('Карточка человека: разметка');
+
+        // Адрес списка — тот, с каким карточка зовётся: список вместе с группой, и карточка —
+        // список вместе с ключом человека (решение 83). Вид приписывает к ним общий путь сам.
+        $list = '/settings/users';
+        $address = $list . '/' . rawurlencode('Петров') . '/' . rawurlencode('Пётр');
+
+        $issuer = self::cardHtml(self::cardPerson(), $list, $address, true, false, null, []);
+
+        // Пять старших прав — полями: пять колонок из пяти, ни одной лишней (решение 86).
+        foreach (['admin', 'service', 'view_other', 'edit_other', 'admin_other'] as $field) {
+            $runner->assertTrue(
+                str_contains($issuer, 'name="' . $field . '"'),
+                'Право «' . $field . '» показано галочкой тому, кто эти права выдаёт'
+            );
+        }
+
+        $runner->assertTrue(
+            str_contains($issuer, '<form method="post" action="' . url($address) . '">'),
+            'Форма карточки уходит по адресу самой карточки: ключ человека идёт адресом'
+        );
+        $runner->assertTrue(
+            str_contains($issuer, '<input name="_csrf" type="hidden" value="' . self::CSRF . '">'),
+            'Карточка приходит с отметкой страницы: без неё запрос не разбирается (§10)'
+        );
+        $runner->assertTrue(
+            str_contains($issuer, 'value="rights"'),
+            'Кнопка сохранения прав названа словом «rights»'
+        );
+        $runner->assertTrue(
+            !str_contains($issuer, 'name="key_surname"'),
+            'Ключ человека скрытым полем не уезжает: подменить человека нечем'
+        );
+
+        // Галочки стоят по строке человека: что у него есть, то и отмечено.
+        $runner->assertTrue(
+            str_contains($issuer, 'name="admin" type="checkbox" value="1" checked'),
+            'Стоящее право отмечено'
+        );
+        $runner->assertTrue(
+            str_contains($issuer, 'name="service" type="checkbox" value="1">'),
+            'А не стоящее — не отмечено'
+        );
+
+        // Своя карточка: сказано, что снять «Техобслуживание» с себя нельзя (решение 86).
+        $mine = self::cardHtml(self::cardPerson(), $list, $address, true, true, null, []);
+
+        $runner->assertTrue(str_contains($mine, 'Это ваша карточка'), 'Своя карточка названа своей');
+        $runner->assertTrue(str_contains($mine, 'снять нельзя'), 'И сказано, почему с себя право не снимается');
+
+        // Не держатель «Техобслуживания»: те же права — словами, и формы на странице нет вовсе.
+        $viewer = self::cardHtml(self::cardPerson(), $list, $address, false, false, null, []);
+
+        $runner->assertTrue(
+            !str_contains($viewer, '<form'),
+            'Не держателю формы не рисуется: за кнопкой был бы отказ'
+        );
+        $runner->assertTrue(!str_contains($viewer, 'name="admin"'), 'И полей старших прав нет');
+        $runner->assertTrue(
+            str_contains($viewer, '<td>ПросмотрЧужой</td><td>да</td>'),
+            'Кто чем владеет — видно словами: это для сведения'
+        );
+        $runner->assertTrue(
+            str_contains($viewer, '<td>АдминистрированиеЧужой</td><td>нет</td>'),
+            'И снятое право — словом «нет», как у соседних'
+        );
+        $runner->assertTrue(
+            str_contains($viewer, '← к списку музыкантов группы «' . self::GROUP . '»'),
+            'К списку человек возвращается в ту же группу, о которой страница (решение 83)'
+        );
+        $runner->assertTrue(
+            str_contains($viewer, 'href="' . url($list) . '"'),
+            'И ведёт эта ссылка на адрес списка, а не карточки'
+        );
+
+        // Всё, что пришло снаружи, уезжает в разметку экранированным: и строка человека, и слово.
+        $person = self::cardPerson();
+        $person['Фамилия'] = '<b>Фамилия</b>';
+
+        $escaped = self::cardHtml($person, $list, $address, true, false, '<i>злое слово</i>', ['<i>ошибка</i>']);
+
+        $runner->assertTrue(
+            str_contains($escaped, '&lt;b&gt;Фамилия&lt;/b&gt;'),
+            'Строка человека уезжает экранированной'
+        );
+        $runner->assertTrue(str_contains($escaped, '&lt;i&gt;злое слово&lt;/i&gt;'), 'И слово — тоже');
+        $runner->assertTrue(!str_contains($escaped, '<i>злое слово</i>'), 'Разметки в слове не остаётся');
+    }
+
+    /**
+     * Разметка карточки — ровно так, как её собирает сам контроллер.
+     *
+     * @param array{Фамилия: string, Имя: string, Отчество: string, Статус: string, Учёт: int,
+     *              Email: string, Телефон: string, Просмотр: int, Изменение: int,
+     *              Администрирование: int, Техобслуживание: int, ПросмотрЧужой: int,
+     *              ИзменениеЧужой: int, АдминистрированиеЧужой: int, ПарольЗадан: bool} $person
+     * @param list<string> $errors
+     */
+    private static function cardHtml(
+        array $person,
+        string $list,
+        string $address,
+        bool $canIssue,
+        bool $self,
+        ?string $flash,
+        array $errors,
+    ): string {
+        $view = new View(dirname(__DIR__, 2) . '/views', 'layout.php', []);
+
+        return $view->renderPartial('settings/card.php', SettingsUsersController::cardData(
+            self::GROUP,
+            $person,
+            $list,
+            $address,
+            $canIssue,
+            $self,
+            $flash,
+            $errors,
+        ) + ['csrf' => self::CSRF]);
+    }
+
+    /**
+     * Выдуманный человек для карточки: администратор группы с «ПросмотромЧужой», и всё.
+     *
+     * Нули на месте тестов предназначены разметке: по ним видно, что карточка не отмечает
+     * галочкой то, чего у человека нет.
+     *
+     * @return array{Фамилия: string, Имя: string, Отчество: string, Статус: string, Учёт: int,
+     *               Email: string, Телефон: string, Просмотр: int, Изменение: int,
+     *               Администрирование: int, Техобслуживание: int, ПросмотрЧужой: int,
+     *               ИзменениеЧужой: int, АдминистрированиеЧужой: int, ПарольЗадан: bool}
+     */
+    private static function cardPerson(): array
+    {
+        return [
+            'Фамилия' => 'Петров', 'Имя' => 'Пётр', 'Отчество' => '', 'Статус' => self::OK,
+            'Учёт' => 0, 'Email' => '', 'Телефон' => '', 'Просмотр' => 1, 'Изменение' => 0,
+            'Администрирование' => 1, 'Техобслуживание' => 0, 'ПросмотрЧужой' => 1,
+            'ИзменениеЧужой' => 0, 'АдминистрированиеЧужой' => 0, 'ПарольЗадан' => false,
+        ];
+    }
+
+    /**
      * Выдуманные строки для разметки: Иванов — тот, кто смотрит на экран, Петров — чужой.
+     *
+     * Три «чужих» права здесь нулями: строка списка их не печатает вовсе — они видны и правятся
+     * на карточке человека (решения 84 и 86), а строке списка о них знать незачем.
      *
      * @return list<array{Фамилия: string, Имя: string, Отчество: string, Статус: string, Учёт: int,
      *                    Email: string, Телефон: string, Просмотр: int, Изменение: int,
-     *                    Администрирование: int, Техобслуживание: int, ПарольЗадан: bool}>
+     *                    Администрирование: int, Техобслуживание: int, ПросмотрЧужой: int,
+     *                    ИзменениеЧужой: int, АдминистрированиеЧужой: int, ПарольЗадан: bool}>
      */
     private static function markupRows(): array
     {
@@ -222,12 +394,14 @@ final class UserAdminChecks
             [
                 'Фамилия' => 'Иванов', 'Имя' => 'Иван', 'Отчество' => 'Иванович', 'Статус' => self::OK,
                 'Учёт' => 1, 'Email' => '', 'Телефон' => '', 'Просмотр' => 1, 'Изменение' => 0,
-                'Администрирование' => 1, 'Техобслуживание' => 0, 'ПарольЗадан' => true,
+                'Администрирование' => 1, 'Техобслуживание' => 0, 'ПросмотрЧужой' => 0,
+                'ИзменениеЧужой' => 0, 'АдминистрированиеЧужой' => 0, 'ПарольЗадан' => true,
             ],
             [
                 'Фамилия' => 'Петров', 'Имя' => 'Пётр', 'Отчество' => '', 'Статус' => 'В отпуске',
                 'Учёт' => 0, 'Email' => 'petrov@example.com', 'Телефон' => '8 000 000-00-00',
                 'Просмотр' => 0, 'Изменение' => 1, 'Администрирование' => 0, 'Техобслуживание' => 1,
+                'ПросмотрЧужой' => 0, 'ИзменениеЧужой' => 0, 'АдминистрированиеЧужой' => 0,
                 'ПарольЗадан' => false,
             ],
         ];
@@ -236,9 +410,13 @@ final class UserAdminChecks
     /**
      * Разметка экрана — ровно так, как её собирает сам контроллер.
      *
+     * Адрес подаётся снаружи, а не собирается шаблоном: он приходит в разметку уже вместе с группой
+     * (решение 83), и проверка берёт его тот же, каким его отдал бы контроллер.
+     *
      * @param list<array{Фамилия: string, Имя: string, Отчество: string, Статус: string, Учёт: int,
      *                   Email: string, Телефон: string, Просмотр: int, Изменение: int,
-     *                   Администрирование: int, Техобслуживание: int, ПарольЗадан: bool}> $rows
+     *                   Администрирование: int, Техобслуживание: int, ПросмотрЧужой: int,
+     *                   ИзменениеЧужой: int, АдминистрированиеЧужой: int, ПарольЗадан: bool}> $rows
      * @param list<string> $statuses
      * @param list<string> $errors
      * @param array{Фамилия: string, Имя: string} $me
@@ -249,11 +427,13 @@ final class UserAdminChecks
         ?string $flash,
         array $errors,
         array $me,
+        string $address,
     ): string {
         $view = new View(dirname(__DIR__, 2) . '/views', 'layout.php', []);
 
         return $view->renderPartial('settings/users.php', SettingsUsersController::screenData(
             self::GROUP,
+            $address,
             $rows,
             $statuses,
             $flash,
@@ -315,6 +495,9 @@ final class UserAdminChecks
             });
             self::attempt($runner, 'Сохранение строки', static function () use ($runner, $pdo, $group): void {
                 self::saved($runner, $pdo, $group);
+            });
+            self::attempt($runner, 'Старшие права', static function () use ($runner, $pdo, $group): void {
+                self::rights($runner, $pdo, $group);
             });
             self::attempt($runner, 'Удаление человека', static function () use ($runner, $pdo, $group): void {
                 self::removed($runner, $pdo, $group);
@@ -450,6 +633,7 @@ final class UserAdminChecks
         $view = new View(dirname(__DIR__, 2) . '/views', 'layout.php', []);
         $html = $view->renderPartial('settings/users.php', SettingsUsersController::screenData(
             $group,
+            url('/settings/users'),
             $rows,
             $musicians->statuses(),
             null,
@@ -575,6 +759,78 @@ final class UserAdminChecks
             'Просмотр' => 1,
             'Изменение' => 0,
         ]), 'Метка проверки возвращается на место');
+    }
+
+    /**
+     * Старшие права: их выдают с карточки человека, и ровно пять колонок из пяти (решения 84 и 86).
+     *
+     * Проверка смотрит с двух сторон: выданное появилось, снятое — снято, а всё, что карточке
+     * не показано (младшие права, флаг «Учёт», ФИО), записью не тронуто вовсе. Это и есть §16
+     * наоборот: строку списка правят со списка, старшие права — только с карточки, и каждый
+     * экран читает одни поля из тех же пяти колонок.
+     *
+     * Строка берётся та же, на которой дальше стоит соседний случай (человек без пароля), и после
+     * записи возвращается в исходное состояние: проверка идёт на копии, где половина случаев живёт
+     * ровно на этой строке.
+     */
+    private static function rights(CheckRunner $runner, PDO $pdo, string $group): void
+    {
+        $runner->group('Экран «Музыканты»: старшие права');
+
+        $musicians = new MusicianRepository($pdo);
+        $before = $musicians->card($group, self::SURNAME, self::WITHOUT_PASSWORD);
+
+        if ($before === null) {
+            $runner->fail('Старшие права', 'человека для карточки в базе нет');
+
+            return;
+        }
+
+        $musicians->saveRights($group, self::SURNAME, self::WITHOUT_PASSWORD, [
+            Rights::ADMIN => 1,
+            Rights::SERVICE => 0,
+            Rights::VIEW_OTHER => 1,
+            Rights::EDIT_OTHER => 1,
+            Rights::ADMIN_OTHER => 0,
+        ]);
+
+        $after = $musicians->card($group, self::SURNAME, self::WITHOUT_PASSWORD);
+
+        if ($after === null) {
+            $runner->fail('Старшие права', 'после выдачи прав человека в базе нет');
+
+            return;
+        }
+
+        $runner->assertSame(1, $after['Администрирование'], '«Администрирование» выдано карточкой');
+        $runner->assertSame(0, $after['Техобслуживание'], 'И «Техобслуживание» снято ею же');
+        $runner->assertSame(1, $after['ПросмотрЧужой'], '«ПросмотрЧужой» выдан');
+        $runner->assertSame(1, $after['ИзменениеЧужой'], '«ИзменениеЧужой» выдан');
+        $runner->assertSame(0, $after['АдминистрированиеЧужой'], 'А «АдминистрированиеЧужой» — нет');
+        $runner->assertSame(
+            $before['Просмотр'],
+            $after['Просмотр'],
+            'Младший «Просмотр» карточкой не тронут: его выдают со списка'
+        );
+        $runner->assertSame($before['Изменение'], $after['Изменение'], 'И «Изменение» — тоже');
+        $runner->assertSame($before['Учёт'], $after['Учёт'], 'И флаг «Учёт» — тоже: он не право, а учёт');
+        $runner->assertSame($before['Отчество'], $after['Отчество'], 'И ФИО: карточка старших прав человека не правит');
+
+        // Возврат в исходное: следующему случаю строка нужна такой, какой её застали.
+        $musicians->saveRights($group, self::SURNAME, self::WITHOUT_PASSWORD, [
+            Rights::ADMIN => $before['Администрирование'],
+            Rights::SERVICE => $before['Техобслуживание'],
+            Rights::VIEW_OTHER => $before['ПросмотрЧужой'],
+            Rights::EDIT_OTHER => $before['ИзменениеЧужой'],
+            Rights::ADMIN_OTHER => $before['АдминистрированиеЧужой'],
+        ]);
+
+        $restored = $musicians->card($group, self::SURNAME, self::WITHOUT_PASSWORD);
+        $runner->assertSame(
+            $before['Техобслуживание'],
+            $restored === null ? null : $restored['Техобслуживание'],
+            'Права возвращены в исходное: соседнему случаю строка нужна такой, какой была'
+        );
     }
 
     /**

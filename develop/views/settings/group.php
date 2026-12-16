@@ -24,6 +24,7 @@
  *
  * @var string $title
  * @var array{Инструмент: string, Instrument: string, Ирм: string, НормаОплаты: float|null} $group
+ * @var string $address адрес этой страницы вместе с группой: по нему уходит форма (решение 83)
  * @var string $norm норма для поля ввода; пустая строка значит «нормы нет»
  * @var string|null $flash слово о прошлом действии
  * @var list<string> $errors
@@ -49,7 +50,7 @@ use App\Support\View\Format;
     ? 'нормы нет'
     : e(Format::rate($group['НормаОплаты'])) . ' ₽/час' ?>.</p>
 
-<form method="post" action="<?= e(url('/settings/group')) ?>">
+<form method="post" action="<?= e(url($address)) ?>">
 <input name="_csrf" type="hidden" value="<?= e($csrf) ?>">
 <p>Норма оплаты <input name="norm" type="text" size="10" value="<?= e($norm) ?>"> ₽/час
 <button type="submit" name="action" value="save">Сохранить</button></p>

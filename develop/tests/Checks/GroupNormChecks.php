@@ -160,6 +160,7 @@ final class GroupNormChecks
         $address = url('/settings/group');
         $html = self::html(
             self::invented(self::NORM),
+            $address,
             'Норма оплаты группы «' . self::SHOWN . '» — 450,5 ₽/час.',
             [],
             true
@@ -228,7 +229,7 @@ final class GroupNormChecks
         }
 
         // Группа без нормы: «нормы нет» словами и пустое поле.
-        $without = self::html(self::invented(null), null, [], false);
+        $without = self::html(self::invented(null), $address, null, [], false);
 
         $runner->assertTrue(str_contains($without, 'нормы нет'), 'Группа без нормы говорит «нормы нет»');
         $runner->assertTrue(
@@ -244,12 +245,21 @@ final class GroupNormChecks
             'Но сказано, чьё это дело и где имена правятся'
         );
         $runner->assertTrue(
-            str_contains(self::html(self::invented(null), null, [], true), 'href="' . url('/settings/groups') . '"'),
+            str_contains(
+                self::html(self::invented(null), $address, null, [], true),
+                'href="' . url('/settings/groups') . '"'
+            ),
             'А с «Техобслуживанием» ссылка на экран групп есть'
         );
 
         // Слово о прошлом действии и отказ — на экране, а не только в сессии.
-        $withWords = self::html(self::invented(null), 'Норма оплаты группы «' . self::SHOWN . '» снята.', ['беда'], true);
+        $withWords = self::html(
+            self::invented(null),
+            $address,
+            'Норма оплаты группы «' . self::SHOWN . '» снята.',
+            ['беда'],
+            true
+        );
 
         $runner->assertTrue(str_contains($withWords, 'снята.'), 'Слово о прошлом действии видно');
         $runner->assertTrue(str_contains($withWords, 'беда'), 'И отказ виден');
@@ -418,15 +428,24 @@ final class GroupNormChecks
     /**
      * Разметка экрана, собранная настоящим видом из тех же данных, что отдаёт контроллер.
      *
+     * Адрес подаётся снаружи, а не собирается видом: он приходит из адреса страницы вместе
+     * с группой (решение 83), и проверка берёт его тот же, каким его отдал бы контроллер.
+     *
      * @param array{Инструмент: string, Instrument: string, Ирм: string, НормаОплаты: float|null} $group
      * @param list<string> $errors
      */
-    private static function html(array $group, ?string $flash, array $errors, bool $canRename): string
-    {
+    private static function html(
+        array $group,
+        string $address,
+        ?string $flash,
+        array $errors,
+        bool $canRename,
+    ): string {
         $view = new View(dirname(__DIR__, 2) . '/views', 'layout.php', []);
 
         return $view->renderPartial('settings/group.php', SettingsGroupController::screenData(
             $group,
+            $address,
             $flash,
             $errors,
             $canRename,
