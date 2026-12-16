@@ -560,6 +560,9 @@ final class UserAdminChecks
             self::attempt($runner, 'Строки группы', static function () use ($runner, $pdo, $group): void {
                 self::listed($runner, $pdo, $group);
             });
+            self::attempt($runner, 'Порядок списка', static function () use ($runner, $pdo, $group): void {
+                self::ordered($runner, $pdo, $group);
+            });
             self::attempt($runner, 'Сохранение строки', static function () use ($runner, $pdo, $group): void {
                 self::saved($runner, $pdo, $group);
             });
@@ -640,10 +643,13 @@ final class UserAdminChecks
         $musicians = new MusicianRepository($pdo);
         $rows = $musicians->forAdmin($group);
 
+        // Состав тот же, что у формы дня: список показывает всех людей группы, а расходятся они
+        // только порядком — у списка «Учёт» идёт впереди фамилии (решение 93), у формы дня нет.
+        // Сверяется поэтому состав: по порядку списки сравнивать нельзя, а по составу — можно.
         $runner->assertSame(
-            self::names($musicians->all($group)),
-            self::names($rows),
-            'Порядок строк — тот же, что у формы дня: по фамилии и имени'
+            self::byAlphabet(self::names($musicians->all($group))),
+            self::byAlphabet(self::names($rows)),
+            'Люди в списке те же, что у формы дня, — расходятся только порядком'
         );
 
         $added = self::find($rows, self::ADDED);
@@ -726,6 +732,94 @@ final class UserAdminChecks
             count($rows),
             substr_count($html, '>Изменить</a>'),
             'С каждого человека ведёт «Изменить» — на его карточку, и никуда больше'
+        );
+    }
+
+    /**
+     * Порядок строк: сперва все, кто на учёте, и только потом снятые (решение 93).
+     *
+     * Заказчик 13.12.2026 попросил такой порядок, и проверяется он делом, а не чтением запроса:
+     * у выдуманного человека снимается «Учёт», и он обязан уехать вниз — ниже последнего, кто
+     * на учёте. Одной сортировки по фамилии для этого мало: выдуманная фамилия и так последняя,
+     * и проверка одинаково проходила бы и с алфавитом, и с «учётом вперёд».
+     *
+     * Строка возвращается в исходное состояние: соседним случаям она нужна такой, какой была.
+     * Снятие делается сохранением строки — другого способа снять «Учёт» у системы нет (решение 88).
+     */
+    private static function ordered(CheckRunner $runner, PDO $pdo, string $group): void
+    {
+        $runner->group('Экран «Музыканты»: порядок строк');
+
+        $musicians = new MusicianRepository($pdo);
+
+        // Общее правило — «снятые ниже работающих» — проверяется на том, что есть в группе: группы
+        // бывают всякие, и снятых в этой может не быть вовсе.
+        $droppedSeen = false;
+        $mixed = false;
+
+        foreach ($musicians->forAdmin($group) as $line) {
+            if ((int) $line['Учёт'] === 0) {
+                $droppedSeen = true;
+            } elseif ($droppedSeen) {
+                $mixed = true;
+            }
+        }
+
+        $runner->assertTrue(!$mixed, 'Снятые с учёта стоят ниже работающих, а не вперемешку с ними');
+
+        $person = $musicians->card($group, self::SURNAME, self::WITHOUT_PASSWORD);
+
+        $runner->assertTrue($person !== null, 'Выдуманный человек на месте — с него и снимается «Учёт»');
+
+        if ($person === null) {
+            return;
+        }
+
+        $row = [
+            'Фамилия' => $person['Фамилия'],
+            'Имя' => $person['Имя'],
+            'Отчество' => $person['Отчество'],
+            'Учёт' => 0,
+            'Email' => $person['Email'],
+            'Телефон' => $person['Телефон'],
+            'Просмотр' => $person['Просмотр'],
+            'Изменение' => $person['Изменение'],
+        ];
+
+        $runner->assertSame(
+            true,
+            $musicians->save($group, self::SURNAME, self::WITHOUT_PASSWORD, $row),
+            '«Учёт» снят — для проверки порядка'
+        );
+
+        $moved = null;
+        $lastOn = null;
+
+        foreach ($musicians->forAdmin($group) as $index => $line) {
+            $isHim = (string) $line['Фамилия'] === self::SURNAME
+                && (string) $line['Имя'] === self::WITHOUT_PASSWORD;
+
+            if ($isHim) {
+                $moved = $index;
+            }
+
+            if ((int) $line['Учёт'] === 1) {
+                $lastOn = $index;
+            }
+        }
+
+        $runner->assertTrue(
+            $moved !== null && $lastOn !== null && $moved > $lastOn,
+            'Снятый с учёта уходит ниже всех, кто на учёте: «Учёт» решает раньше фамилии (решение 93)'
+        );
+
+        // Возврат в исходное: соседние случаи живут ровно на этой строке.
+        $row['Учёт'] = $person['Учёт'];
+
+        $runner->assertSame(
+            true,
+            $musicians->save($group, self::SURNAME, self::WITHOUT_PASSWORD, $row),
+            'И «Учёт» возвращён на место: строка остаётся такой, какой её застали'
         );
     }
 
@@ -1393,6 +1487,25 @@ final class UserAdminChecks
         }
 
         return $names;
+    }
+
+    /**
+     * Фамилии и имена по алфавиту — для сверки состава там, где у двух экранов разный порядок.
+     *
+     * У формы дня он свой (по фамилии и имени), у списка «Музыканты» — свой («Учёт» вперёд,
+     * решение 93). Сверяется поэтому состав, а не порядок: те же люди, только расставленные
+     * по-разному.
+     *
+     * @param list<array{0: string, 1: string}> $names
+     *
+     * @return list<array{0: string, 1: string}>
+     */
+    private static function byAlphabet(array $names): array
+    {
+        $sorted = $names;
+        sort($sorted);
+
+        return $sorted;
     }
 
     /**
