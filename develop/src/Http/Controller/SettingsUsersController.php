@@ -132,6 +132,8 @@ final class SettingsUsersController
 
     /**
      * Список: GET /settings/users и GET /settings/users/{группа}.
+     *
+     * @param array<string, string> $params
      */
     public function index(array $params = []): void
     {

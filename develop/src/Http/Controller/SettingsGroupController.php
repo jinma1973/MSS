@@ -96,6 +96,8 @@ final class SettingsGroupController
 
     /**
      * Экран: GET /settings/group и GET /settings/group/{группа}.
+     *
+     * @param array<string, string> $params
      */
     public function index(array $params = []): void
     {
