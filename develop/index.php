@@ -16,6 +16,7 @@ use App\Http\Controller\HomeController;
 use App\Http\Controller\LoginController;
 use App\Http\Controller\SettingsGroupController;
 use App\Http\Controller\SettingsGroupsController;
+use App\Http\Controller\SettingsMaintenanceController;
 use App\Http\Controller\SettingsUsersController;
 use App\Http\Controller\StatsController;
 use App\Http\Controller\SumController;
@@ -227,6 +228,16 @@ $router->get('/settings/group', [$groupSettings, 'index'], Rights::ADMIN);
 $router->post('/settings/group', [$groupSettings, 'action'], Rights::ADMIN);
 $router->get('/settings/group/{group}', [$groupSettings, 'index'], Rights::ADMIN);
 $router->post('/settings/group/{group}', [$groupSettings, 'action'], Rights::ADMIN);
+
+// Техобслуживание: закрыть и открыть базу (§5 и §16). Экран системный, а не групповой:
+// переключатель один на всю базу, поэтому группы в адресе у него нет и быть не может, а право —
+// старшее («Техобслуживание», решение 85). Им же открываются список групп и проверки (решение 74).
+// Действий два, адрес один: они различаются именем нажатой кнопки («close» и «open»), и имя это
+// называет то, что случится. Ответ — перенаправление сюда же (303): обновление страницы не повторяет
+// запись. В v2 переключатель был ссылкой в служебной мелочи, и состояния на ней видно не было.
+$maintenance = new SettingsMaintenanceController($config, $view, $sqlLog);
+$router->get('/settings/maintenance', [$maintenance, 'index'], Rights::SERVICE);
+$router->post('/settings/maintenance', [$maintenance, 'action'], Rights::SERVICE);
 
 // Вход и выход (§5, решения 68–69). Права у них нет: с правом на вход не вошёл бы никто.
 // Выход — отдельный адрес, и он принимает и GET, и POST: «выход» в раскладке — ссылка, а форма

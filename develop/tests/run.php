@@ -32,6 +32,7 @@ use App\Tests\Checks\GroupAdminChecks;
 use App\Tests\Checks\GroupChecks;
 use App\Tests\Checks\GroupNormChecks;
 use App\Tests\Checks\HealthChecks;
+use App\Tests\Checks\MaintenanceChecks;
 use App\Tests\Checks\MetaChecks;
 use App\Tests\Checks\PeriodChecks;
 use App\Tests\Checks\PointsChecks;
@@ -283,6 +284,14 @@ if ($wanted('GroupAdminChecks')) {
 // замыкает набор, потому что проверяет то, на чём стоят все предыдущие проверки.
 if ($wanted('GroupNormChecks')) {
     GroupNormChecks::run($runner, $pdo);
+}
+
+// Переключатель техобслуживания — последним из экранов настроек: он трогает не группу, а всю
+// базу (§9), и потому идёт после всего, что на состояние базы смотрит: закрытая база закрыта и входу,
+// и каждой странице. Случай возвращает переключатель в `finally`, поэтому соседям по прогону он
+// достаётся таким, каким был, — но читать его до этой уборки нельзя.
+if ($wanted('MaintenanceChecks')) {
+    MaintenanceChecks::run($runner, $pdo);
 }
 
 // Счётчик запросов — последним: он проверяет и каркас страницы, и само соединение, то есть то,

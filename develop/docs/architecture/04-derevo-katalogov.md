@@ -29,7 +29,8 @@
                              SumController (сумма за период: три вида), StatsController (экран
                              статистики: уровень, столбцы, клетки, итоги), LoginController (вход
                              и выход), SettingsUsersController («Музыканты группы»),
-                             SettingsGroupsController («Группы»), SettingsGroupController («Группа»)
+                             SettingsGroupsController («Группы»), SettingsGroupController («Группа»),
+                             SettingsMaintenanceController («Техобслуживание»: переключатель базы)
       Http/Middleware/       DevGateway — шлюз разработки; AuthGate — право маршрута и охват
                              группы (§5, решение 67)
       Infrastructure/Database/  Connection — PDO; SqlLog — счётчик запросов (текст и время),
@@ -73,8 +74,8 @@
       sum/                   экран суммы: show.php (таблица, дни и часы, слова), diagram.php (картинка)
       statistics/            экран статистики: show.php (блоки столбцов, клетки, итоги)
       settings/              users.php — «Музыканты группы», card.php — карточка человека (старшие
-                             права), groups.php — «Группы», group.php — «Группа»
-                             (дальше: params.php, maintenance.php)
+                             права), groups.php — «Группы», group.php — «Группа»,
+                             maintenance.php — «Техобслуживание» (дальше: params.php)
       errors/                отказ 403, «не найдено» 404, ошибка 500
       gateway/               шлюз разработки: form.php, denied.php, not-configured.php
       (дальше) corrections/  history/
@@ -93,7 +94,9 @@
                              реквизиты базы, что ушло со страницы, живая база копии), AuthChecks
                              (вход, права, сессия), UserAdminChecks («Музыканты группы»),
                              GroupAdminChecks («Группы»), GroupNormChecks («Группа»: правило
-                             нормы без базы, разметка, запись отдельным действием),
+                             нормы без базы, разметка, запись нормы), MaintenanceChecks
+                             («Техобслуживание»: разметка обеих сторон переключателя, запись
+                             и возврат состояния),
                              SqlLogChecks (подвал: выключатели, счёт, разметка, соединение)
       Support/               CheckRunner — прогон без зависимостей
       run.php                консольный прогон (CLI PHP по SSH)

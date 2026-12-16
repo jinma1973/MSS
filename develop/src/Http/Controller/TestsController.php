@@ -17,6 +17,7 @@ use App\Tests\Checks\GroupAdminChecks;
 use App\Tests\Checks\GroupChecks;
 use App\Tests\Checks\GroupNormChecks;
 use App\Tests\Checks\HealthChecks;
+use App\Tests\Checks\MaintenanceChecks;
 use App\Tests\Checks\MetaChecks;
 use App\Tests\Checks\PeriodChecks;
 use App\Tests\Checks\PointsChecks;
@@ -110,6 +111,11 @@ final class TestsController
         // что список групп, но другую колонку и другим правом. Случаи заводят свою группу
         // и убирают её за собой в любом случае, а норм настоящих групп не трогают вовсе.
         GroupNormChecks::run($runner, $pdo);
+        // Переключатель техобслуживания — последним из экранов настроек: он трогает не группу,
+        // а всю базу (§9), и потому идёт после всего, что на состояние базы смотрит: закрытая база
+        // закрыта и входу, и каждой странице. Случай возвращает переключатель в `finally`, поэтому
+        // соседям по прогону он достаётся таким, каким был, — но читать его до этой уборки нельзя.
+        MaintenanceChecks::run($runner, $pdo);
         // Счётчик запросов — последним: он проверяет и каркас, и само соединение, то есть то,
         // на чём стоят все предыдущие проверки.
         SqlLogChecks::run($runner, $pdo, $db);
