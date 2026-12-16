@@ -19,11 +19,15 @@ use Throwable;
  * Проверяется двумя сторонами, и обе настоящие:
  *
  *   - **разметка** собирается настоящим `View` из того же `screenData`, что и на сайте; строки
- *     для неё выдуманы. Так проверяется то, что видит человек: что у каждой строки своя форма
- *     и свой ключ человека, что у своей строки нет кнопки «убрать» (иначе группа осталась бы без
- *     хозяина: право читается из базы на каждом запросе, решение 67), что «Администрирование»
- *     и «Техобслуживание» показаны словом, а не галочкой (§16), и что признак пароля — слово
- *     «задан», а не сам пароль;
+ *     для неё выдуманы. Так проверяется то, что видит человек: что список стал чтением — в строке
+ *     ни одного поля ввода, а пять флагов и статус стоят словами (решение 88); что у каждой строки
+ *     ровно три дела — «Изменить», «Новый пароль» и «Удалить», и что у своей строки последнего нет
+ *     (иначе группа осталась бы без хозяина: право читается из базы на каждом запросе, решение 67);
+ *     что вопрос о втором шаге выдачи пароля стоит в строке того человека, а скрытое поле `confirm`
+ *     есть только у неё (решение 89); и что признак пароля — слово «задан», а не сам пароль.
+ *     Карточка человека проверяется там же: что она правит ФИО, контакты, «Учёт» и два младших
+ *     права, что «Статус» полем не стала (решение 91), а пять старших прав правятся второй формой
+ *     и только у держателя «Техобслуживания» (решения 84 и 86);
  *   - **чтение и запись** проверяются на живой базе выдуманными строками: три человека с
  *     выдуманной фамилией, которых проверка заводит и убирает сама (решение 70).
  *
@@ -112,10 +116,7 @@ final class UserAdminChecks
         $runner->group('Экран «Музыканты»: разметка');
 
         $address = url('/settings/users');
-        $html = self::html(self::markupRows(), ['В отпуске', 'На больничном', 'ОК'], null, [], [
-            'Фамилия' => 'Иванов',
-            'Имя' => 'Иван',
-        ], $address);
+        $html = self::html(self::markupRows(), null, [], ['Фамилия' => 'Иванов', 'Имя' => 'Иван'], $address);
 
         $runner->assertTrue(
             str_contains($html, '<span class="h">Музыканты группы «' . self::GROUP . '»</span>'),
@@ -133,74 +134,70 @@ final class UserAdminChecks
             'Форма заведения приходит с отметкой страницы: без неё запрос не разбирается (§10)'
         );
 
-        // Строк две — и форм у них две, каждая со своим ключом человека: кнопки одной строки
-        // не должны отправлять поля другой.
-        $runner->assertSame(2, substr_count($html, 'value="save"'), 'Кнопка «Сохранить» — у каждой строки');
-        $runner->assertSame(2, substr_count($html, 'value="password"'), 'Кнопка пароля — у каждой строки');
-        $runner->assertTrue(str_contains($html, '<form id="u0" method="post" action="' . $address . '">'), 'У первой строки своя форма');
-        $runner->assertTrue(str_contains($html, '<form id="u1" method="post" action="' . $address . '">'), 'У второй строки своя форма');
+        // Заведение человека стоит ниже таблицы: сперва смотрят, кого в группе уже нет, — только
+        // потом заводят нового. Строк для этого не нужно, и порядок видно прямо в разметке.
+        $tableAt = strpos($html, '<table');
+        $addAt = strpos($html, 'name="add_surname"');
+
+        $runner->assertTrue(
+            $tableAt !== false && $addAt !== false && $addAt > $tableAt,
+            'Форма заведения стоит после таблицы, а не до неё'
+        );
+
+        // Строк две и заведение — три формы, и у каждой своя отметка страницы. Скрытый ключ
+        // человека есть в форме каждой строки: кнопки одной строки не должны тащить за собой
+        // поля другой.
+        $runner->assertSame(3, substr_count($html, 'name="_csrf"'), 'Отметка страницы — у каждой формы экрана');
+        $runner->assertSame(2, substr_count($html, 'value="password"'), 'Кнопка «Новый пароль» — у каждой строки');
         $runner->assertTrue(str_contains($html, 'name="key_surname" type="hidden" value="Петров"'), 'Ключ человека уезжает скрытым полем');
         $runner->assertTrue(str_contains($html, 'name="key_name" type="hidden" value="Пётр"'), 'Ключ человека уезжает скрытым полем — и имя');
 
-        // «Права» ведут на карточку человека: адрес экрана вместе с его группой и ключ человека
-        // в кодировке. Так правящий старшие права попадает в ту же группу, о которой страница,
-        // а не в свою (решения 83 и 86). Кириллица в адресе карточки закодирована (§13).
+        // «Изменить» ведёт на карточку человека: адрес экрана вместе с его группой и ключ человека
+        // в кодировке. Так правящий попадает в ту же группу, о которой страница, а не в свою
+        // (решения 83 и 88). Кириллица в адресе карточки закодирована (§13).
         $card = $address . '/' . rawurlencode('Петров') . '/' . rawurlencode('Пётр');
 
         $runner->assertTrue(
-            str_contains($html, '<a href="' . $card . '">Права</a>'),
-            'Ссылка «Права» ведёт на карточку человека: адрес экрана и его ключ'
+            str_contains($html, '<a href="' . $card . '">Изменить</a>'),
+            'Ссылка «Изменить» ведёт на карточку человека: адрес экрана и его ключ'
         );
-        $runner->assertSame(2, substr_count($html, '>Права</a>'), 'И есть она у каждой строки: старшие права видит всякий');
+        $runner->assertSame(2, substr_count($html, '>Изменить</a>'), 'И есть она у каждой строки: карточку правит всякий администратор группы');
         $runner->assertTrue(
             !str_contains($html, $address . '/Петров'),
             'Кириллица в адресе карточки закодирована, а не оставлена как есть (§13)'
         );
 
         // Себя из группы не убирают: право читается из базы на каждом запросе, вернуть его некому.
-        $runner->assertSame(1, substr_count($html, 'value="remove"'), 'Кнопка «убрать» есть только у чужой строки');
-        $runner->assertSame(1, substr_count($html, 'это вы'), 'Своя строка помечена');
+        $runner->assertSame(1, substr_count($html, 'value="remove"'), 'Кнопка «Удалить» есть только у чужой строки');
+        $runner->assertSame(1, substr_count($html, 'это вы'), 'Своя строка помечена словом');
         $runner->assertTrue(
-            str_contains($html, 'value="remove">Убрать из группы</button>'),
-            'Кнопка «убрать» — внутри формы строки, а не рядом с ней'
+            str_contains($html, 'value="remove">Удалить</button>'),
+            'Кнопка «Удалить» — внутри формы строки, а не рядом с ней'
         );
 
-        // Поля строки — те, что пишет MusicianRepository::save, и ни одного больше.
+        // Список стал чтением: в строках ни одного поля ввода из тех, что правит карточка.
+        // Галочка в списке была бы правкой через список, а её и убрали (решение 88).
         foreach (['surname', 'name', 'patronymic', 'status', 'email', 'phone', 'account', 'view', 'edit'] as $field) {
-            $runner->assertTrue(str_contains($html, 'name="' . $field . '"'), 'Поле строки «' . $field . '» на экране');
+            $runner->assertTrue(
+                !str_contains($html, 'name="' . $field . '"'),
+                'Поля «' . $field . '» в строке нет: список только читают'
+            );
         }
         $runner->assertTrue(!str_contains($html, 'name="admin"'), 'Галочки «Администрирование» нет: право не выдаётся этим экраном');
         $runner->assertTrue(!str_contains($html, 'name="service"'), 'Галочки «Техобслуживание» нет: право не выдаётся этим экраном');
         $runner->assertTrue(!str_contains($html, 'ПарольПоиск'), 'Ключ поиска пароля не печатается нигде (§10)');
+        $runner->assertTrue(!str_contains($html, '<option'), 'Списка статусов на экране нет: статус ставит день (решение 91)');
 
-        $runner->assertTrue(
-            str_contains($html, '<option value="ОК" selected>ОК</option>'),
-            'Статус человека отмечен в списке статусов'
-        );
-        $runner->assertTrue(
-            str_contains($html, '<option value="В отпуске" selected>В отпуске</option>'),
-            'И у второго человека отмечен его статус'
-        );
-
-        // Порядок статусов задаёт база, а не вид: список печатается как пришёл. Подан он нарочно
-        // не по алфавиту («ОК» последним) — так и видно, что вид его не пересортировывает.
-        $okAt = strpos($html, '<option value="ОК"');
-        $sickAt = strpos($html, '<option value="На больничном"');
-
-        $runner->assertTrue(
-            $okAt !== false && $sickAt !== false && $okAt > $sickAt,
-            'Статусы напечатаны в том порядке, в каком пришли: вид их не пересортировывает'
-        );
-
-        // Права, которых экран не выдаёт, — слово, а не галочка: иначе их бы выдавали нажимом.
-        $runner->assertSame(2, substr_count($html, '<td>да</td>'), 'Права «Администрирование» и «Техобслуживание» — словами');
-        $runner->assertSame(3, substr_count($html, '<td>нет</td>'), 'И их отсутствие — тоже словом');
+        // Статус и пять флагов — словами: строка показывает и то, что не правит.
+        $runner->assertTrue(str_contains($html, '<td>В отпуске</td>'), 'Статус человека напечатан словом');
+        $runner->assertTrue(str_contains($html, '<td>ОК</td>'), 'И у второго человека — его статус');
+        $runner->assertSame(5, substr_count($html, '<td>да</td>'), 'Флаги «да» — по пяти на каждого человека');
+        $runner->assertSame(5, substr_count($html, '<td>нет</td>'), 'И «нет» — столько же: у каждого человека пять флагов');
         $runner->assertSame(1, substr_count($html, '<td>задан</td>'), 'Признак пароля — слово «задан», а не сам пароль');
-        $runner->assertTrue(str_contains($html, 'Заменить пароль'), 'У кого пароль есть — кнопка «Заменить»');
-        $runner->assertTrue(str_contains($html, 'Выдать пароль'), 'У кого пароля нет — кнопка «Выдать»');
+        $runner->assertSame(2, substr_count($html, '>Новый пароль</button>'), 'Пароль выдаётся кнопкой в строке — и у каждого она есть');
 
         // Слово о сделанном — одно и на успех, и на отказ; отказ тоже виден человеку.
-        $withWords = self::html(self::markupRows(), ['ОК'], 'Пароль выдан — Цех4.', ['Не сохранено: занято имя.'], [
+        $withWords = self::html(self::markupRows(), 'Пароль выдан — Цех4.', ['Не сохранено: занято имя.'], [
             'Фамилия' => 'Иванов',
             'Имя' => 'Иван',
         ], $address);
@@ -213,14 +210,41 @@ final class UserAdminChecks
             'Учёт' => 0, 'Email' => '', 'Телефон' => '', 'Просмотр' => 0, 'Изменение' => 0,
             'Администрирование' => 0, 'Техобслуживание' => 0, 'ПросмотрЧужой' => 0,
             'ИзменениеЧужой' => 0, 'АдминистрированиеЧужой' => 0, 'ПарольЗадан' => false,
-        ]], ['ОК'], '<i>злое слово</i>', ['<i>ошибка</i>'], ['Фамилия' => 'Никто', 'Имя' => 'Никто'], $address);
-        $runner->assertTrue(str_contains($escaped, 'value="&lt;b&gt;Фамилия&lt;/b&gt;"'), 'Строка человека уезжает экранированной');
+        ]], '<i>злое слово</i>', ['<i>ошибка</i>'], ['Фамилия' => 'Никто', 'Имя' => 'Никто'], $address);
+        $runner->assertTrue(str_contains($escaped, '<td>&lt;b&gt;Фамилия&lt;/b&gt;</td>'), 'Строка человека уезжает экранированной');
         $runner->assertTrue(str_contains($escaped, '&lt;i&gt;злое слово&lt;/i&gt;'), 'И слово — тоже');
         $runner->assertTrue(str_contains($escaped, '&lt;i&gt;ошибка&lt;/i&gt;'), 'И отказ — тоже');
         $runner->assertTrue(!str_contains($escaped, '<i>злое слово</i>'), 'Разметки в слове не остаётся');
 
+        // Второй шаг выдачи пароля (решение 89): вопрос стоит в строке того человека, и скрытое
+        // поле `confirm` есть только у неё. Без вопроса подтверждения на экране нет вовсе — иначе
+        // оно уезжало бы с каждым нажатием, и пароль менялся бы молча.
+        $runner->assertSame(0, substr_count($html, 'name="confirm"'), 'Без вопроса подтверждения на экране нет');
+
+        $asking = self::html(self::markupRows(), null, [], ['Фамилия' => 'Никто', 'Имя' => 'Никто'], $address, [
+            'Фамилия' => 'Иванов',
+            'Имя' => 'Иван',
+        ]);
+
+        $runner->assertTrue(
+            str_contains($asking, 'Пароль уже задан: новый отменит старый, и старый перестанет работать.'),
+            'Вопрос о втором шаге задан там, где стоит дело'
+        );
+        $runner->assertSame(1, substr_count($asking, 'name="confirm"'), 'Подтверждение есть только у этого человека');
+        $runner->assertSame(1, substr_count($asking, 'value="password">Выдать новый пароль</button>'), 'И кнопка названа заново: не «новый пароль», а «выдать новый»');
+        $runner->assertSame(1, substr_count($asking, '>Новый пароль</button>'), 'У второго человека остаётся обычная кнопка');
+        $runner->assertTrue(str_contains($asking, '>Отмена</a>'), 'От вопроса можно и отказаться');
+
+        $confirmAt = strpos($asking, 'name="confirm"');
+        $issueAt = strpos($asking, 'value="password">Выдать новый пароль</button>');
+
+        $runner->assertTrue(
+            $confirmAt !== false && $issueAt !== false && $confirmAt < $issueAt,
+            'Подтверждение стоит в той же форме, что и кнопка: нажатие и подтверждение едут одним запросом'
+        );
+
         // Пустая группа: таблицы нет вовсе, и это сказано словами.
-        $empty = self::html([], ['ОК'], null, [], ['Фамилия' => 'Иванов', 'Имя' => 'Иван'], $address);
+        $empty = self::html([], null, [], ['Фамилия' => 'Иванов', 'Имя' => 'Иван'], $address);
         $runner->assertTrue(str_contains($empty, 'В группе «' . self::GROUP . '» пока никого нет.'), 'Пустая группа названа словом');
         $runner->assertTrue(!str_contains($empty, '<table'), 'Пустой таблицы на экране нет');
         $runner->assertTrue(!str_contains($empty, 'value="remove"'), 'И убирать некого');
@@ -229,10 +253,12 @@ final class UserAdminChecks
     /**
      * Разметка карточки человека — там, где выдаются старшие права (решения 84 и 86).
      *
-     * Проверяется то, что видит человек: пять галочек — у держателя «Техобслуживания», слова —
-     * у остальных (формы при этом нет вовсе), ключ человека идёт адресом, а не скрытым полем,
-     * и своя карточка названа своей. Галочек младших прав и полей ФИО здесь нет и быть не должно:
-     * карточка читает ровно пять колонок из пяти, иначе сохранение затирало бы то, что не показало.
+     * Проверяется то, что видит человек, и с обеих сторон. Карточка правит человека: ФИО, контакты,
+     * «Учёт», «Просмотр» и «Изменение» (решение 88) — и только их: поля «Статус» на ней нет вовсе,
+     * потому что статус ставит день (решение 91). Старшие права идут отдельной формой и только
+     * у держателя «Техобслуживания»: остальным те же пять прав видны словами, и формы им не
+     * рисуется — за кнопкой был бы отказ (решения 84 и 86). Ключ человека идёт адресом, а не скрытым
+     * полем, и своя карточка названа своей: себе фамилию и имя не меняют.
      */
     private static function card(CheckRunner $runner): void
     {
@@ -245,6 +271,32 @@ final class UserAdminChecks
 
         $issuer = self::cardHtml(self::cardPerson(), $list, $address, true, false, null, []);
 
+        // Форм две: одна правит человека, другая — старшие права. Двумя они стоят потому, что
+        // права эти выдают разные люди: младшие — всякий администратор группы (§16), старшие —
+        // только держатель «Техобслуживания» (решения 86 и 88).
+        $runner->assertSame(2, substr_count($issuer, '<form'), 'У карточки две формы: человек и старшие права');
+        $runner->assertSame(2, substr_count($issuer, 'name="_csrf"'), 'И у каждой — отметка страницы: без неё запрос не разбирается (§10)');
+
+        // Человек: ФИО, контакты, «Учёт» и два младших права — ровно то, что пишет save().
+        foreach (['surname', 'name', 'patronymic', 'email', 'phone', 'account', 'view', 'edit'] as $field) {
+            $runner->assertTrue(str_contains($issuer, 'name="' . $field . '"'), 'Поле человека «' . $field . '» на карточке');
+        }
+
+        $runner->assertSame(1, substr_count($issuer, 'value="card"'), 'Кнопка сохранения человека названа словом «card»');
+        $runner->assertTrue(!str_contains($issuer, 'name="status"'), 'Поля «Статус» на карточке нет: статус ставит день (решение 91)');
+        $runner->assertTrue(str_contains($issuer, '<td>ОК <span class="note">'), 'А словом статус на карточке стоит');
+        $runner->assertTrue(str_contains($issuer, '<span class="h">Человек: Петров Пётр</span>'), 'Заголовок карточки называет человека');
+
+        // Галочки младших прав стоят по строке человека: что у него есть, то и отмечено.
+        $runner->assertTrue(
+            str_contains($issuer, 'name="view" type="checkbox" value="1" checked'),
+            'Стоящий «Просмотр» отмечен'
+        );
+        $runner->assertTrue(
+            str_contains($issuer, 'name="edit" type="checkbox" value="1">'),
+            'А не стоящее «Изменение» — не отмечено'
+        );
+
         // Пять старших прав — полями: пять колонок из пяти, ни одной лишней (решение 86).
         foreach (['admin', 'service', 'view_other', 'edit_other', 'admin_other'] as $field) {
             $runner->assertTrue(
@@ -255,11 +307,7 @@ final class UserAdminChecks
 
         $runner->assertTrue(
             str_contains($issuer, '<form method="post" action="' . url($address) . '">'),
-            'Форма карточки уходит по адресу самой карточки: ключ человека идёт адресом'
-        );
-        $runner->assertTrue(
-            str_contains($issuer, '<input name="_csrf" type="hidden" value="' . self::CSRF . '">'),
-            'Карточка приходит с отметкой страницы: без неё запрос не разбирается (§10)'
+            'Формы карточки уходят по адресу самой карточки: ключ человека идёт адресом'
         );
         $runner->assertTrue(
             str_contains($issuer, 'value="rights"'),
@@ -280,20 +328,33 @@ final class UserAdminChecks
             'А не стоящее — не отмечено'
         );
 
-        // Своя карточка: сказано, что снять «Техобслуживание» с себя нельзя (решение 86).
+        // Своя карточка: сказано, что снять «Техобслуживание» с себя нельзя (решение 86),
+        // и фамилия с именем стоят словами, а не полями (решение 88).
         $mine = self::cardHtml(self::cardPerson(), $list, $address, true, true, null, []);
 
         $runner->assertTrue(str_contains($mine, 'Это ваша карточка'), 'Своя карточка названа своей');
         $runner->assertTrue(str_contains($mine, 'снять нельзя'), 'И сказано, почему с себя право не снимается');
+        $runner->assertTrue(!str_contains($mine, 'name="surname"'), 'Себе фамилию не меняют: поля нет, а не поле с отказом');
+        $runner->assertTrue(!str_contains($mine, 'name="name"'), 'И имени — тоже');
+        $runner->assertTrue(str_contains($mine, '<tr><td>Фамилия</td><td>Петров</td></tr>'), 'Фамилия себе показана словом');
+        $runner->assertTrue(str_contains($mine, '(это вы)'), 'И карточка помечена словом «это вы»');
+        $runner->assertTrue(str_contains($mine, 'name="patronymic"'), 'Остальное правится как у всех: отчество — полем');
 
-        // Не держатель «Техобслуживания»: те же права — словами, и формы на странице нет вовсе.
+        // Не держатель «Техобслуживания»: те же права — словами, и формы старших прав нет вовсе,
+        // а форма человека есть: младшие права и контакты правит всякий администратор группы.
         $viewer = self::cardHtml(self::cardPerson(), $list, $address, false, false, null, []);
 
-        $runner->assertTrue(
-            !str_contains($viewer, '<form'),
-            'Не держателю формы не рисуется: за кнопкой был бы отказ'
+        $runner->assertSame(
+            1,
+            substr_count($viewer, '<form'),
+            'Не держателю формы старших прав не рисуется: за кнопкой был бы отказ'
         );
         $runner->assertTrue(!str_contains($viewer, 'name="admin"'), 'И полей старших прав нет');
+        $runner->assertTrue(!str_contains($viewer, 'value="rights"'), 'И кнопки их сохранения — тоже');
+        $runner->assertTrue(
+            str_contains($viewer, 'value="card"'),
+            'А человека он правит: ФИО, контакты, «Учёт» и два младших права — его дело'
+        );
         $runner->assertTrue(
             str_contains($viewer, '<td>ПросмотрЧужой</td><td>да</td>'),
             'Кто чем владеет — видно словами: это для сведения'
@@ -418,17 +479,18 @@ final class UserAdminChecks
      *                   Email: string, Телефон: string, Просмотр: int, Изменение: int,
      *                   Администрирование: int, Техобслуживание: int, ПросмотрЧужой: int,
      *                   ИзменениеЧужой: int, АдминистрированиеЧужой: int, ПарольЗадан: bool}> $rows
-     * @param list<string> $statuses
      * @param list<string> $errors
      * @param array{Фамилия: string, Имя: string} $me
+     * @param array{Фамилия: string, Имя: string}|null $ask человек, у которого пароль уже есть
+     *     и которого экран переспрашивает: его строка показывает вопрос и две кнопки (решение 89)
      */
     private static function html(
         array $rows,
-        array $statuses,
         ?string $flash,
         array $errors,
         array $me,
         string $address,
+        ?array $ask = null,
     ): string {
         $view = new View(dirname(__DIR__, 2) . '/views', 'layout.php', []);
 
@@ -436,10 +498,10 @@ final class UserAdminChecks
             self::GROUP,
             $address,
             $rows,
-            $statuses,
             $flash,
             $errors,
             $me,
+            $ask,
         ) + ['csrf' => self::CSRF]);
     }
 
@@ -556,7 +618,6 @@ final class UserAdminChecks
             'Фамилия' => self::SURNAME,
             'Имя' => self::ADDED,
             'Отчество' => self::MARK,
-            'Статус' => self::OK,
             'Учёт' => 1,
             'Email' => '',
             'Телефон' => '',
@@ -636,7 +697,6 @@ final class UserAdminChecks
             $group,
             url('/settings/users'),
             $rows,
-            $musicians->statuses(),
             null,
             [],
             ['Фамилия' => self::SURNAME, 'Имя' => self::WITH_PASSWORD],
@@ -645,19 +705,33 @@ final class UserAdminChecks
         $runner->assertTrue(str_contains($html, self::WITHOUT_PASSWORD), 'Строки группы попали на экран');
         $runner->assertSame(
             count($rows),
-            substr_count($html, 'value="save"'),
-            'Кнопка «Сохранить» есть у каждой строки группы, и чужих кнопок нет'
+            substr_count($html, 'value="password"'),
+            'Кнопка «Новый пароль» есть у каждой строки группы, и чужих кнопок нет'
         );
         $runner->assertSame(
             count($rows) - 1,
             substr_count($html, 'value="remove"'),
-            'А «убрать» — у всех, кроме своей строки: себя из группы не убирают'
+            'А «Удалить» — у всех, кроме своей строки: себя из группы не убирают'
         );
         $runner->assertSame(1, substr_count($html, 'это вы'), 'Своя строка на экране одна');
+        $runner->assertTrue(
+            !str_contains($html, 'value="save"'),
+            'Кнопки сохранения в списке нет: строку списка не правят (решение 88)'
+        );
+        $runner->assertSame(
+            count($rows),
+            substr_count($html, '>Изменить</a>'),
+            'С каждого человека ведёт «Изменить» — на его карточку, и никуда больше'
+        );
     }
 
     /**
      * Сохранение строки: правка всего, что экран правит, и молчание обо всём остальном.
+     *
+     * Статус в это «всё» не входит: его ставит день (решение 91), и правка телефона его не трогает.
+     * Одно исключение — снятый «Учёт»: снятый с учёта не числится ни в отпуске, ни на больничном
+     * и получает «ОК» (решение 92). Обе стороны правила проверяются ниже, вместе с правами, которых
+     * экран не выдаёт.
      */
     private static function saved(CheckRunner $runner, PDO $pdo, string $group): void
     {
@@ -665,19 +739,10 @@ final class UserAdminChecks
 
         $musicians = new MusicianRepository($pdo);
 
-        $other = self::otherStatus($musicians->statuses(), self::OK);
-
-        if ($other === null) {
-            $runner->skip('Другой статус', 'в «Статусах» только «ОК» — сменить статус не на что');
-        }
-
-        $status = $other ?? self::OK;
-
         $runner->assertSame(true, $musicians->save($group, self::SURNAME, self::ADDED, [
             'Фамилия' => self::SURNAME,
             'Имя' => self::ADDED,
             'Отчество' => 'Агафонович',
-            'Статус' => $status,
             'Учёт' => 0,
             'Email' => 'проверка@example.com',
             'Телефон' => '8 900 000-00-00',
@@ -694,14 +759,17 @@ final class UserAdminChecks
         }
 
         $runner->assertSame('Агафонович', (string) $row['Отчество'], 'Отчество сохранено');
-        $runner->assertSame($status, (string) $row['Статус'], 'Статус сохранён');
         $runner->assertSame(0, (int) $row['Учёт'], 'Снятый «Учёт» сохранён');
+        $runner->assertSame(self::OK, (string) $row['Статус'], 'А снятый «Учёт» поставил статус «ОК»: снятый с учёта не в отпуске (решение 92)');
         $runner->assertSame('проверка@example.com', (string) $row['Email'], 'Почта сохранена');
         $runner->assertSame('8 900 000-00-00', (string) $row['Телефон'], 'Телефон сохранён');
         $runner->assertSame(0, (int) $row['Просмотр'], 'Снятый «Просмотр» сохранён');
         $runner->assertSame(1, (int) $row['Изменение'], 'Выданное «Изменение» сохранено');
         $runner->assertSame(0, (int) $row['Администрирование'], '«Администрирование» правкой не появилось');
         $runner->assertSame(0, (int) $row['Техобслуживание'], '«Техобслуживание» правкой не появилось');
+
+        // Статус — с другой стороны: сохранение его не трогает, и только снятый «Учёт» его ставит.
+        self::keepsStatus($runner, $musicians, $pdo, $group);
 
         // Чужое право правка не снимает: его не трогают, а не «оставляют как было» по описке.
         self::keepsForeignRight($runner, $musicians, $pdo, $group);
@@ -711,7 +779,6 @@ final class UserAdminChecks
             'Фамилия' => self::SURNAME,
             'Имя' => self::WITH_PASSWORD,
             'Отчество' => self::MARK,
-            'Статус' => self::OK,
             'Учёт' => 1,
             'Email' => '',
             'Телефон' => '',
@@ -726,7 +793,6 @@ final class UserAdminChecks
             'Фамилия' => self::SURNAME,
             'Имя' => self::WITHOUT_PASSWORD . 'ий',
             'Отчество' => self::MARK,
-            'Статус' => self::OK,
             'Учёт' => 1,
             'Email' => '',
             'Телефон' => '',
@@ -739,7 +805,6 @@ final class UserAdminChecks
             'Фамилия' => self::SURNAME,
             'Имя' => self::WITHOUT_PASSWORD,
             'Отчество' => self::MARK,
-            'Статус' => self::OK,
             'Учёт' => 1,
             'Email' => '',
             'Телефон' => '',
@@ -753,7 +818,6 @@ final class UserAdminChecks
             'Фамилия' => self::SURNAME,
             'Имя' => self::ADDED,
             'Отчество' => self::MARK,
-            'Статус' => self::OK,
             'Учёт' => 1,
             'Email' => '',
             'Телефон' => '',
@@ -871,10 +935,14 @@ final class UserAdminChecks
 
     /**
      * Список статусов: он берётся из таблицы «Статусы», а не зашит в код.
+     *
+     * Экран «Музыканты» его больше не показывает — статус ставит день, а не строка списка
+     * (решение 91); читает его форма правки дня. Сверка остаётся здесь затем, что заведение
+     * человека этим экраном пишет статус «ОК», и без строки в таблице оно бы не прошло.
      */
     private static function statuses(CheckRunner $runner, PDO $pdo): void
     {
-        $runner->group('Экран «Музыканты»: список статусов');
+        $runner->group('Статусы: таблица «Статусы»');
 
         $statuses = (new MusicianRepository($pdo))->statuses();
 
@@ -920,7 +988,6 @@ final class UserAdminChecks
             'Фамилия' => self::SURNAME,
             'Имя' => self::WITH_PASSWORD,
             'Отчество' => self::MARK,
-            'Статус' => self::OK,
             'Учёт' => 1,
             'Email' => 'почта@example.com',
             'Телефон' => '+7 000 000-00-00',
@@ -982,6 +1049,95 @@ final class UserAdminChecks
             'Администрирование' => 0,
             'Техобслуживание' => 1,
         ]);
+    }
+
+    /**
+     * Статус: сохранение его не трогает, а снятый «Учёт» — ставит «ОК» (решения 91 и 92).
+     *
+     * Статус ставит день, и ставить его строкой списка значило бы спорить с днём. Поэтому проверка
+     * ставит человеку чужой статус прямо в базе и смотрит с двух сторон: сохранение с целым «Учётом»
+     * его оставляет, сохранение со снятым — меняет на «ОК». Без первой стороны правка телефона
+     * стирала бы статус, поставленный днём; без второй снятый с учёта оставался бы в отпуске,
+     * а отпуск человеку уже никто не вписывает (решение 92, §13).
+     */
+    private static function keepsStatus(
+        CheckRunner $runner,
+        MusicianRepository $musicians,
+        PDO $pdo,
+        string $group,
+    ): void {
+        $other = self::otherStatus($musicians->statuses(), self::OK);
+
+        if ($other === null) {
+            $runner->skip('Статус при сохранении', 'в «Статусах» только «ОК» — другого статуса для проверки нет');
+
+            return;
+        }
+
+        self::setStatus($pdo, $group, self::ADDED, $other);
+
+        $runner->assertSame(true, $musicians->save($group, self::SURNAME, self::ADDED, [
+            'Фамилия' => self::SURNAME,
+            'Имя' => self::ADDED,
+            'Отчество' => self::MARK,
+            'Учёт' => 1,
+            'Email' => '',
+            'Телефон' => '',
+            'Просмотр' => 1,
+            'Изменение' => 0,
+        ]), 'Строка сохраняется с целым «Учётом»');
+
+        $kept = self::raw($pdo, $group, self::ADDED);
+        $keptStatus = $kept === null ? null : (string) $kept['Статус'];
+
+        $runner->assertSame($other, $keptStatus, 'Статус сохранением не тронут: его ставит день, а не строка списка');
+
+        self::setStatus($pdo, $group, self::ADDED, $other);
+
+        $runner->assertSame(true, $musicians->save($group, self::SURNAME, self::ADDED, [
+            'Фамилия' => self::SURNAME,
+            'Имя' => self::ADDED,
+            'Отчество' => self::MARK,
+            'Учёт' => 0,
+            'Email' => '',
+            'Телефон' => '',
+            'Просмотр' => 1,
+            'Изменение' => 0,
+        ]), 'Строка сохраняется со снятым «Учётом»');
+
+        $dropped = self::raw($pdo, $group, self::ADDED);
+        $droppedStatus = $dropped === null ? null : (string) $dropped['Статус'];
+
+        $runner->assertSame(self::OK, $droppedStatus, 'Со снятым «Учётом» статус становится «ОК» (решение 92)');
+
+        // Обратно это не работает: вернув учёт, статус остаётся тем, что был.
+        $runner->assertSame(true, $musicians->save($group, self::SURNAME, self::ADDED, [
+            'Фамилия' => self::SURNAME,
+            'Имя' => self::ADDED,
+            'Отчество' => self::MARK,
+            'Учёт' => 1,
+            'Email' => '',
+            'Телефон' => '',
+            'Просмотр' => 1,
+            'Изменение' => 0,
+        ]), 'Учёт возвращён');
+
+        $back = self::raw($pdo, $group, self::ADDED);
+        $backStatus = $back === null ? null : (string) $back['Статус'];
+
+        $runner->assertSame(self::OK, $backStatus, 'А обратно статус не возвращается: «ОК» остаётся «ОК» — правило работает в одну сторону');
+    }
+
+    /**
+     * Записать человеку статус прямо в базе: так проверка подаёт строку такой, будто статус
+     * поставил день, — минуя экран, который его и не правит.
+     */
+    private static function setStatus(PDO $pdo, string $group, string $name, string $status): void
+    {
+        $statement = $pdo->prepare(
+            'UPDATE Музыканты SET Статус = ? WHERE Фамилия = ? AND Имя = ? AND Инструмент = ?'
+        );
+        $statement->execute([$status, self::SURNAME, $name, $group]);
     }
 
     /**
@@ -1254,7 +1410,7 @@ final class UserAdminChecks
     }
 
     /**
-     * Статус, отличный от «ОК»: на нём проверяется, что сохранён именно выбранный статус.
+     * Статус, отличный от «ОК»: на нём проверяется, что сохранение статус не трогает (решение 91).
      *
      * @param list<string> $statuses
      */
@@ -1333,9 +1489,11 @@ final class UserAdminChecks
         $runner->skip('Строки группы', $reason);
         $runner->group('Экран «Музыканты»: сохранение строки');
         $runner->skip('Сохранение строки', $reason);
+        $runner->group('Экран «Музыканты»: старшие права');
+        $runner->skip('Старшие права', $reason);
         $runner->group('Экран «Музыканты»: удаление человека');
         $runner->skip('Удаление человека', $reason);
-        $runner->group('Экран «Музыканты»: список статусов');
+        $runner->group('Статусы: таблица «Статусы»');
         $runner->skip('Список статусов', $reason);
     }
 }

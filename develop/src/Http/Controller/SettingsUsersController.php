@@ -89,9 +89,6 @@ final class SettingsUsersController
     /** Правка строки, у которой не осталось имени: ключ карточки пустым не бывает. */
     private const NEEDS_KEY = 'Не сохранено: у человека должны остаться и фамилия, и имя.';
 
-    /** Статуса, которого нет в списке, быть не может: список приходит из таблицы «Статусы». */
-    private const NO_STATUS = 'Не сохранено: такого статуса нет в списке. Обновите страницу и повторите.';
-
     private const TAKEN_NAME = 'Не сохранено: человек с такой фамилией и именем в этой группе уже есть.';
 
     private const NOT_ADDED = 'Не добавлено: человек с такой фамилией и именем в этой группе уже есть.';
@@ -168,12 +165,18 @@ final class SettingsUsersController
         $pdo = Connection::create((array) $this->config->get('db', []), $this->sqlLog);
         $musicians = new MusicianRepository($pdo);
 
+        if ((string) ($_POST['action'] ?? '') === 'password') {
+            // Пароль — единственное действие списка, которое может не дойти до слова: у кого пароль
+            // уже есть, тот сначала получает вопрос и кнопку подтверждения (решение 89).
+            $this->passwordAction($pdo, $musicians, $group);
+
+            return;
+        }
+
         try {
             $word = match ((string) ($_POST['action'] ?? '')) {
                 'add' => $this->add($musicians, $group),
-                'save' => $this->store($musicians, $group),
                 'remove' => $this->forget($musicians, $group),
-                'password' => $this->password($pdo, $group),
                 default => self::NO_ACTION,
             };
         } catch (PDOException $e) {
@@ -198,23 +201,23 @@ final class SettingsUsersController
     }
 
     /**
-     * Старшие права человека: POST /settings/users/{группа}/{фамилия}/{имя} (решения 84 и 86).
+     * Действия карточки: POST /settings/users/{группа}/{фамилия}/{имя} (решения 86, 88 и 91).
      *
-     * Адрес тот же, что у карточки, и это единственное действие над ней в этом заходе: строка
-     * списка правит «Просмотр», «Изменение» и «Учёт», а пять старших прав — здесь. Ключ человека
-     * не спрятан в форме, а назван адресом: второго способа назвать человека не заводится,
+     * Адрес один, а дел у него два, и различаются они именем нажатой кнопки — как у списка (§5):
+     * «Сохранить» правит то, что видит администратор группы, — ФИО, контакты, «Учёт» и два младших
+     * права; «Сохранить права» пишет пять старших, и это дело одного человека в системе. Двух
+     * адресов не заводится: карточка и есть то место, куда отвечают её формы.
+     *
+     * Ключ человека не спрятан в форме, а назван адресом: второго способа назвать человека нет,
      * и подменить его скрытым полем нечем.
      *
      * @param array<string, string> $params
      */
-    public function rights(array $params): void
+    public function cardAction(array $params): void
     {
         $user = $this->viewer();
 
-        if ($user === null || !$user->can(Rights::SERVICE)) {
-            // Старшие права выдаёт один человек в системе — держатель «Техобслуживания» (решения 84
-            // и 86). Проверка стоит и здесь, а не только маршрутом: маршрут спрашивает
-            // «Администрирование», а его держателю «Техобслуживания» мало — тут нужен он сам.
+        if ($user === null) {
             $this->forbidden();
 
             return;
@@ -237,9 +240,26 @@ final class SettingsUsersController
             return;
         }
 
+        if ((string) ($_POST['action'] ?? '') === 'card') {
+            // Правку карточки делает администратор группы: маршрут спрашивает «Администрирование»,
+            // и этого довольно — старших прав эта форма не показывает и не читает (решение 86).
+            $this->saveCard($params, $user, $group, $surname, $name);
+
+            return;
+        }
+
         if ((string) ($_POST['action'] ?? '') !== 'rights') {
             Flash::put(self::NO_ACTION);
             self::redirect($this->cardAddress($surname, $name));
+
+            return;
+        }
+
+        if (!$user->can(Rights::SERVICE)) {
+            // Старшие права выдаёт один человек в системе — держатель «Техобслуживания» (решения 84
+            // и 86). Проверка стоит и здесь, а не только маршрутом: маршрут спрашивает
+            // «Администрирование», а его держателю «Техобслуживания» мало — тут нужен он сам.
+            $this->forbidden();
 
             return;
         }
@@ -293,54 +313,61 @@ final class SettingsUsersController
      * правило, что и запрет снимать с себя «Техобслуживание» (§16): группу нельзя оставить
      * без хозяина по описке.
      *
+     * `ask` — человек, у которого пароль уже есть и которого экран переспрашивает: список,
+     * нарисованный с ним, показывает в его строке слово «пароль уже задан» и две кнопки вместо одной
+     * (решение 89). Пустой `ask` — обычный список; так же выглядит список и после выдачи.
+     *
      * @param list<array{Фамилия: string, Имя: string, Отчество: string, Статус: string, Учёт: int,
      *                   Email: string, Телефон: string, Просмотр: int, Изменение: int,
      *                   Администрирование: int, Техобслуживание: int, ПросмотрЧужой: int,
      *                   ИзменениеЧужой: int, АдминистрированиеЧужой: int, ПарольЗадан: bool}> $rows
-     * @param list<string> $statuses
      * @param list<string> $errors
      * @param array{Фамилия: string, Имя: string} $me
+     * @param array{Фамилия: string, Имя: string}|null $ask
      *
      * @return array{title: string, group: string, address: string, rows: list<array<string, mixed>>,
-     *                statuses: list<string>, flash: string|null, errors: list<string>,
-     *                me: array{Фамилия: string, Имя: string}}
+     *                flash: string|null, errors: list<string>,
+     *                me: array{Фамилия: string, Имя: string},
+     *                ask: array{Фамилия: string, Имя: string}|null}
      */
     public static function screenData(
         string $group,
         string $address,
         array $rows,
-        array $statuses,
         ?string $flash,
         array $errors,
         array $me,
+        ?array $ask = null,
     ): array {
         return [
             'title' => 'Музыканты группы «' . $group . '»',
             'group' => $group,
             'address' => $address,
             'rows' => $rows,
-            'statuses' => $statuses,
             'flash' => $flash,
             'errors' => $errors,
             'me' => $me,
+            'ask' => $ask,
         ];
     }
 
     /**
      * Данные карточки человека (решения 84 и 86).
      *
-     * Группа здесь — русское имя той группы, о которой страница: по ней форма отвечает не в свою
+     * Группа здесь — русское имя той группы, о которой страница: по ней формы отвечают не в свою
      * группу, а в названную (решение 83). `person` — строка человека целиком, как её прочитал
-     * `MusicianRepository::card()`: карточка показывает и то, что не правит, — статус, «Учёт»,
-     * «Просмотр» и «Изменение», — иначе правящий старшие права не видел бы, кого он ими наделяет.
+     * `MusicianRepository::card()`: карточка правит ФИО, контакты, «Учёт» и два младших права,
+     * а статус и пять старших показывает — иначе правящий права не видел бы, кого он ими наделяет
+     * (решения 88 и 91).
      *
      * `canIssue` — держатель ли смотрящий «Техобслуживания»: он один правит пять старших прав
-     * (решения 84 и 86). Остальным они видны словами: кто в группе администратор — знать надо.
+     * (решения 84 и 86). Остальным они видны словами: кто в группе администратор — знать надо,
+     * а младшие права и контакты правит всякий администратор группы — этой формой (решение 88).
      * `self` — своя ли это карточка: с себя «Техобслуживание» не снимается, и об этом сказано
-     * на месте галочки, а не после нажатия.
+     * на месте галочки, а не после нажатия; фамилию и имя себе тоже не меняют.
      *
-     * Два адреса, а не один, и оба нужны: `address` — адрес самой карточки, туда уходит форма; он же
-     * остаётся в строке браузера после сохранения. `listAddress` — адрес списка вместе с группой:
+     * Два адреса, а не один, и оба нужны: `address` — адрес самой карточки, туда уходят её формы;
+     * он же остаётся в строке браузера после сохранения. `listAddress` — адрес списка вместе с группой:
      * по нему человек возвращается к списку, и возвращается в ту же группу (решение 83). Вычитать
      * список из адреса карточки разметке нечем: она не знает, сколько сегментов у ключа.
      *
@@ -365,7 +392,7 @@ final class SettingsUsersController
         array $errors,
     ): array {
         return [
-            'title' => 'Права: ' . $person['Фамилия'] . ' ' . $person['Имя'],
+            'title' => 'Человек: ' . $person['Фамилия'] . ' ' . $person['Имя'],
             'group' => $group,
             'person' => $person,
             'listAddress' => $listAddress,
@@ -414,24 +441,34 @@ final class SettingsUsersController
         }
 
         // Про выданный «Просмотр» сказано не для красоты: человек без единого права не увидит
-        // ничего, и администратор должен знать, что это уже сделано за него.
+        // ничего, и администратор должен знать, что это уже сделано за него. Дальше — два места,
+        // а не одно: пароль выдаётся из строки списка, всё остальное правится на карточке.
         return 'В группу добавлен ' . $surname . ' ' . $name
-            . '. Право «Просмотр» у него уже есть, «Изменение» и «Учёт» — галочками ниже.';
+            . '. Право «Просмотр» у него уже есть. Пароля нет — выдайте кнопкой «Выдать пароль»,'
+            . ' а права и контакты — на карточке «Изменить».';
     }
 
     /**
-     * Сохранить строку человека целиком — тем же порядком, каким её и показали.
+     * Сохранить карточку человека: ФИО, контакты, «Учёт» и два младших права (решения 88 и 91).
+     *
+     * Статуса здесь нет вовсе — его пишет запись дня в «Занятость», а `DayWriter::updateCards()`
+     * переносит последним шагом (решение 91). Одно исключение держит сам запрос: снятие с учёта
+     * ставит «ОК» (решение 92), и это дело `MusicianRepository::save()`.
+     *
+     * Себе фамилию и имя не меняют (решение 88): личность в сессии — старые имя и фамилия, и шлюз
+     * искал бы человека, которого в базе уже нет. Поля этих двух в своей карточке нет, но сервер
+     * не полагается на то, чего нет в форме: он подставляет ключ, по которому карточка открыта.
+     *
+     * @param array<string, string> $params
      */
-    private function store(MusicianRepository $musicians, string $group): string
+    private function saveCard(array $params, User $user, string $group, string $surname, string $name): void
     {
-        $surname = trim((string) ($_POST['key_surname'] ?? ''));
-        $name = trim((string) ($_POST['key_name'] ?? ''));
+        $self = $this->isSelf($user, $group, $surname, $name);
 
         $row = [
-            'Фамилия' => trim((string) ($_POST['surname'] ?? '')),
-            'Имя' => trim((string) ($_POST['name'] ?? '')),
+            'Фамилия' => $self ? $surname : trim((string) ($_POST['surname'] ?? '')),
+            'Имя' => $self ? $name : trim((string) ($_POST['name'] ?? '')),
             'Отчество' => trim((string) ($_POST['patronymic'] ?? '')),
-            'Статус' => (string) ($_POST['status'] ?? ''),
             'Учёт' => isset($_POST['account']) ? 1 : 0,
             'Email' => trim((string) ($_POST['email'] ?? '')),
             'Телефон' => trim((string) ($_POST['phone'] ?? '')),
@@ -439,20 +476,39 @@ final class SettingsUsersController
             'Изменение' => isset($_POST['edit']) ? 1 : 0,
         ];
 
-        if ($surname === '' || $row['Фамилия'] === '' || $row['Имя'] === '') {
-            return self::NEEDS_KEY;
+        if ($row['Фамилия'] === '' || $row['Имя'] === '') {
+            // Ключ карточки пустым не бывает: без него человека не найти.
+            $this->cardScreen($params, [self::NEEDS_KEY], 400);
+
+            return;
         }
 
-        // Статус сверяется со списком из базы: в форме он выбирается, но форма серверу не указ.
-        if (!in_array($row['Статус'], $musicians->statuses(), true)) {
-            return self::NO_STATUS;
+        $pdo = Connection::create((array) $this->config->get('db', []), $this->sqlLog);
+
+        try {
+            $saved = (new MusicianRepository($pdo))->save($group, $surname, $name, $row);
+        } catch (PDOException $e) {
+            error_log(sprintf('[suzm] запись в «Музыканты»: %s %s', $e->getCode(), $e->getMessage()));
+
+            $this->cardScreen(
+                $params,
+                [(string) $e->getCode() === self::TRUNCATED ? self::TOO_LONG : self::REFUSED],
+                500
+            );
+
+            return;
         }
 
-        if (!$musicians->save($group, $surname, $name, $row)) {
-            return self::TAKEN_NAME;
+        if (!$saved) {
+            $this->cardScreen($params, [self::TAKEN_NAME], 400);
+
+            return;
         }
 
-        return 'Сохранено: ' . $row['Фамилия'] . ' ' . $row['Имя'] . '.';
+        Flash::put('Сохранено: ' . $row['Фамилия'] . ' ' . $row['Имя'] . '.');
+
+        // Переименование уводит за собой и адрес: карточка адресуется фамилией и именем (решение 83).
+        self::redirect($this->cardAddress($row['Фамилия'], $row['Имя']));
     }
 
     /**
@@ -475,6 +531,51 @@ final class SettingsUsersController
         }
 
         return 'Из группы убран ' . $surname . ' ' . $name . '.';
+    }
+
+    /**
+     * Пароль в два шага: у кого он уже есть — сначала вопрос, потом выдача (решение 89).
+     *
+     * Подтверждает сервер, а не подсказка браузера: правила держит приложение. Вопрос — это тот же
+     * список, перерисованный словом «пароль уже задан» и двумя кнопками: «Выдать новый пароль»
+     * и «Отмена». Выдача после вопроса идёт тем же действием с полем `confirm` — второго адреса
+     * не заводится, как и у остальных действий списка (§5).
+     *
+     * Отметка формы проверена до этого места: сюда неудачная проверка не доходит, поэтому отказ
+     * не доходит и до выдачи — пароля при чужой отметке не печатает никто (решение 53).
+     */
+    private function passwordAction(PDO $pdo, MusicianRepository $musicians, string $group): void
+    {
+        $surname = trim((string) ($_POST['key_surname'] ?? ''));
+        $name = trim((string) ($_POST['key_name'] ?? ''));
+
+        if ($surname === '' || $name === '') {
+            Flash::put(self::GONE);
+            self::redirect($this->address());
+
+            return;
+        }
+
+        if (!isset($_POST['confirm'])) {
+            $person = $musicians->card($group, $surname, $name);
+
+            if ($person === null) {
+                Flash::put(self::GONE);
+                self::redirect($this->address());
+
+                return;
+            }
+
+            if ($person['ПарольЗадан']) {
+                // У кого пароля нет, тому он выдаётся сразу: отменять нечего (решение 89).
+                $this->screen([], 200, ['Фамилия' => $surname, 'Имя' => $name]);
+
+                return;
+            }
+        }
+
+        Flash::put($this->password($pdo, $group));
+        self::redirect($this->address());
     }
 
     /**
@@ -515,12 +616,17 @@ final class SettingsUsersController
     }
 
     /**
-     * Список целиком: строки группы со страницы, статусы, слово о прошлом действии и точка,
-     * которой всё это собирается вместе.
+     * Список целиком: строки группы со страницы, слово о прошлом действии и точка, которой всё
+     * это собирается вместе. Списка статусов здесь нет — и это не упущение: статус ставит день,
+     * а не список, и полем он не стал бы даже в строке (решения 88 и 91).
+     *
+     * `ask` не пуст, когда список отвечает на нажатие «Новый пароль» у человека, у которого
+     * пароль уже есть: тогда его строка показывает вопрос и две кнопки (решение 89).
      *
      * @param list<string> $errors
+     * @param array{Фамилия: string, Имя: string}|null $ask
      */
-    private function screen(array $errors = [], int $status = 200): void
+    private function screen(array $errors = [], int $status = 200, ?array $ask = null): void
     {
         $user = $this->viewer();
 
@@ -538,10 +644,10 @@ final class SettingsUsersController
             $group,
             $this->address(),
             $musicians->forAdmin($group),
-            $musicians->statuses(),
             Flash::take(),
             $errors,
             ['Фамилия' => $user->surname(), 'Имя' => $user->name()],
+            $ask,
         ), $status);
     }
 
