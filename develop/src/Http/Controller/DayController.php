@@ -51,9 +51,10 @@ use DateTimeImmutable;
  * (она в адресах v3), затем по русскому имени: прежние адреса с русским именем тоже работают,
  * как работали в v2.
  *
- * «Сегодня» считается по настройке calendar.day_offset (§16) и ровно в одном месте —
- * DateText::today: это переехавшее в настройку правило v2 «сегодня минус 12 часов»
- * (п. 19 расхождений). Часовой пояс при этом берётся из config.php, а не из базы.
+ * «Сегодня» здесь — часы сервера: день экрана приходит из адреса и пересчёта не знает. Сдвиг
+ * дня (настройка calendar.day_offset, §16) читает точка входа — это переехавшее в настройку
+ * правило v2 «сегодня минус 12 часов» (п. 19 расхождений), и им открывается пункт меню
+ * «Календарь работы» (решение 97). Часовой пояс при этом берётся из config.php, а не из базы.
  */
 final class DayController
 {
@@ -107,7 +108,7 @@ final class DayController
         $data = self::screenData(
             $group,
             $date,
-            DateText::today($settings->int('calendar.day_offset')),
+            DateText::today(),
             $month,
             $days->dayRow($instrument, $date),
             $days->dayForView($instrument, $date),
@@ -167,7 +168,7 @@ final class DayController
         $this->form(self::editData(
             $group,
             $date,
-            DateText::today($settings->int('calendar.day_offset')),
+            DateText::today(),
             $days->dayRow($instrument, $date),
             $days->dayForEdit($instrument, $date),
             $musicians->all($instrument),
@@ -239,7 +240,7 @@ final class DayController
             $again = self::editData(
                 $group,
                 $date,
-                DateText::today($settings->int('calendar.day_offset')),
+                DateText::today(),
                 $days->dayRow($instrument, $date),
                 $days->dayForEdit($instrument, $date),
                 $musicians->all($instrument),
@@ -266,7 +267,7 @@ final class DayController
                 self::saveData(
                     $group,
                     $date,
-                    DateText::today($settings->int('calendar.day_offset')),
+                    DateText::today(),
                     $draft,
                     $statuses,
                     $minutesStep,

@@ -577,9 +577,11 @@ final class DayScreenChecks
         $settings = new Settings($config, new SettingsRepository($pdo));
         $noDataDays = $settings->int('calendar.no_data_days');
         $weekFirstDay = $settings->int('calendar.week_first_day');
-        // «Сегодня» считается тем же правилом, что и на странице: сутки начинаются со сдвигом
-        // дня (настройка calendar.day_offset, §16), иначе проверка смотрела бы на другой день.
-        $today = DateText::today($settings->int('calendar.day_offset'));
+        // «Сегодня» — по часам сервера, как и на экране дня: экран показывает день из адреса,
+        // а «сегодня» считает по часам. Со сдвигом дня (настройка calendar.day_offset, §16)
+        // считается только день пункта меню «Календарь работы» (решение 97), и в этот случай
+        // он не заходит.
+        $today = DateText::today();
         $days = new DayRepository($pdo);
 
         $paid = self::pickDay($pdo, 'd.НормаОплаты > 0');

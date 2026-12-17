@@ -27,9 +27,12 @@ use App\Http\Middleware\DevGateway;
 use App\Infrastructure\Database\Connection;
 use App\Infrastructure\Database\GroupRepository;
 use App\Infrastructure\Database\MetaRepository;
+use App\Infrastructure\Database\SettingsRepository;
 use App\Infrastructure\Database\SqlLog;
 use App\Infrastructure\Database\UserRepository;
 use App\Support\Config\Config;
+use App\Support\Config\Settings;
+use App\Support\Date\DateText;
 use App\Support\Router\Router;
 use App\Support\Security\Csrf;
 use App\Support\Session\Session;
@@ -298,16 +301,18 @@ if ($match === null) {
 $user = null;
 $pageGroup = '';
 $pageLatin = '';
+$calendarUrl = '';
 
 if ($match->right !== null) {
     $pdo = Connection::create((array) $config->get('db', []), $sqlLog);
+    $groupRepo = new GroupRepository($pdo);
     $gate = new AuthGate(
         new UserRepository(
             $pdo,
             (string) $config->get('auth.lookup_secret', ''),
             (int) $config->get('auth.password_cost', 10),
         ),
-        new GroupRepository($pdo),
+        $groupRepo,
         $view,
         url('/login'),
     );
@@ -325,6 +330,29 @@ if ($match->right !== null) {
     $user = $gate->user();
     $pageGroup = $gate->group();
     $pageLatin = $gate->latin();
+
+    // Адрес дня для пункта меню «Календарь работы» (решение 97). День — текущий момент минус
+    // «сдвиг дня» (настройка calendar.day_offset, §16): сутки считаются начавшимися раньше
+    // полуночи. Настройку читает ровно это место, и читается она для меню: экраны дня, суммы
+    // и статистики берут день из адреса, а «сегодня» считают по часам сервера.
+    $settings = new Settings($config, new SettingsRepository($pdo));
+    $today = DateText::today($settings->int('calendar.day_offset'));
+
+    // Группа у пункта — та же, о которой страница (решение 87): сначала из адреса, а если адрес
+    // группы не называл — своя. Берётся она латиницей: адрес с русским именем группы маршрут
+    // не примет (решение 83). Своя группа спрашивается у базы один раз и только тогда, когда
+    // её в адресе нет.
+    $menuLatin = $pageLatin;
+
+    if ($menuLatin === '' && $user !== null) {
+        $own = $groupRepo->byRussian($user->group());
+        $menuLatin = $own === null ? '' : (string) $own['Instrument'];
+    }
+
+    // Пусто там, где группа не нашлась: пункт меню тогда печатается словами, без ссылки (§5).
+    // Показывает его разметка и только тому, у кого есть право «Просмотр» на группу страницы, —
+    // то же право, каким открывается сам экран дня.
+    $calendarUrl = $menuLatin === '' ? '' : '/day/' . rawurlencode($menuLatin) . '/' . $today;
 }
 
 // Кто вошёл — в общие значения вида: раскладка печатает его имя, а контроллер дня по нему решает,
@@ -337,6 +365,10 @@ $view->share('user', $user);
 // значения — от шлюза, и он один знает и латиницу из адреса, и русское имя группы из базы.
 $view->share('pageGroup', $pageGroup);
 $view->share('pageLatin', $pageLatin);
+
+// Адрес пункта меню «Календарь работы» — туда же: он собран из группы страницы и дня, а группа
+// известна шлюзу. Пусто у страниц без права: там меню и нет.
+$view->share('calendarUrl', $calendarUrl);
 
 $result = ($match->handler)($match->params);
 

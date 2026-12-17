@@ -6,8 +6,9 @@
 `PeriodRange`, `PointsColor`, `PointsDiagram`, `sql-layer/06`) и статистика (`StatsController`,
 `StatsBlocks`, `StatsCell`, `sql-layer/07`); из шага 8 (админ-экраны) собраны «Музыканты группы»
 и «Группы», написан 13.12.2026 «Группа» — норма оплаты своей группы (`/settings/group`, `GroupNorm`,
-`GroupRepository::saveNorm`, `sql-layer/11`); впереди остальные экраны чтения (корректировки,
-история дня) и экраны настроек `/settings/params` и `/settings/maintenance`. Тексты запросов здесь
+`GroupRepository::saveNorm`, `sql-layer/11`), а за ней «Техобслуживание» и «Параметры» — экраны
+настроек (`/settings/maintenance`, `/settings/params`, решения 95 и 96); впереди остальные экраны
+чтения (корректировки, история дня). Тексты запросов здесь
 намеренно не приводятся: их место — в репозиториях.
 
 **На что опирается:** `architecture.md` §6 (формула, сверена с копией базы), §7 (день), §8
