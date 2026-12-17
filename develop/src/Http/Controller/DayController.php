@@ -23,6 +23,7 @@ use App\Infrastructure\Database\SettingsRepository;
 use App\Infrastructure\Database\SqlLog;
 use App\Support\Config\Config;
 use App\Support\Config\Settings;
+use App\Support\Date\DateText;
 use App\Support\Security\Csrf;
 use App\Support\Session\Flash;
 use App\Support\View\Format;
@@ -50,8 +51,9 @@ use DateTimeImmutable;
  * (она в адресах v3), затем по русскому имени: прежние адреса с русским именем тоже работают,
  * как работали в v2.
  *
- * «Сегодня» берётся как есть — часовым поясом из настроек (п. 19 расхождений): костыль v2
- * «сегодня минус 12 часов» не переносится.
+ * «Сегодня» считается по настройке calendar.day_offset (§16) и ровно в одном месте —
+ * DateText::today: это переехавшее в настройку правило v2 «сегодня минус 12 часов»
+ * (п. 19 расхождений). Часовой пояс при этом берётся из config.php, а не из базы.
  */
 final class DayController
 {
@@ -105,7 +107,7 @@ final class DayController
         $data = self::screenData(
             $group,
             $date,
-            date('Y-m-d'),
+            DateText::today($settings->int('calendar.day_offset')),
             $month,
             $days->dayRow($instrument, $date),
             $days->dayForView($instrument, $date),
@@ -113,6 +115,7 @@ final class DayController
             self::monthFacts($days, $instrument),
             $settings->int('calendar.no_data_days'),
             $settings->int('calendar.week_first_day'),
+            $settings->int('display.precision'),
             // Ссылка на правку — дело права, а не показа: права спрашивает шлюз (AuthGate), и ответ
             // на вопрос «этому можно?» берётся у него же, а не у базы второй раз.
             $this->mayEdit()
@@ -156,6 +159,7 @@ final class DayController
 
         $days = new DayRepository($pdo);
         $musicians = new MusicianRepository($pdo);
+        $settings = new Settings($this->config, new SettingsRepository($pdo));
         $instrument = $group['Инструмент'];
 
         // Несколько чтений, а не одно: форма правки и список статусов — разные вещи, и список
@@ -163,11 +167,15 @@ final class DayController
         $this->form(self::editData(
             $group,
             $date,
-            date('Y-m-d'),
+            DateText::today($settings->int('calendar.day_offset')),
             $days->dayRow($instrument, $date),
             $days->dayForEdit($instrument, $date),
             $musicians->all($instrument),
-            $musicians->statuses()
+            $musicians->statuses(),
+            // Шаг минут и длина окна правки — из настроек (§16): правило одно на форму, запись
+            // и проверки, и в тексте программы шага со окном больше нет.
+            $settings->int('input.minute_step'),
+            $settings->int('input.edit_window_days')
         ));
     }
 
@@ -221,6 +229,9 @@ final class DayController
         $dayUrl = self::dayUrl($latin, $date);
         $days = new DayRepository($pdo);
         $musicians = new MusicianRepository($pdo);
+        $settings = new Settings($this->config, new SettingsRepository($pdo));
+        $minutesStep = $settings->int('input.minute_step');
+        $editWindowDays = $settings->int('input.edit_window_days');
 
         if (!Csrf::check($_POST['_csrf'] ?? null)) {
             // День читается заново, а не берётся из запроса: запрос, который не признан своим,
@@ -228,11 +239,13 @@ final class DayController
             $again = self::editData(
                 $group,
                 $date,
-                date('Y-m-d'),
+                DateText::today($settings->int('calendar.day_offset')),
                 $days->dayRow($instrument, $date),
                 $days->dayForEdit($instrument, $date),
                 $musicians->all($instrument),
-                $musicians->statuses()
+                $musicians->statuses(),
+                $minutesStep,
+                $editWindowDays
             );
             $this->form($again + ['errors' => [self::STALE_FORM]], 400);
 
@@ -240,10 +253,27 @@ final class DayController
         }
 
         $statuses = $musicians->statuses();
-        $draft = DaySave::read($_POST, $statuses, $musicians->all($instrument), $days->commentLimit());
+        $draft = DaySave::read(
+            $_POST,
+            $statuses,
+            $musicians->all($instrument),
+            $days->commentLimit(),
+            $minutesStep
+        );
 
         if ($draft->hasErrors()) {
-            $this->form(self::saveData($group, $date, date('Y-m-d'), $draft, $statuses), 400);
+            $this->form(
+                self::saveData(
+                    $group,
+                    $date,
+                    DateText::today($settings->int('calendar.day_offset')),
+                    $draft,
+                    $statuses,
+                    $minutesStep,
+                    $editWindowDays
+                ),
+                400
+            );
 
             return;
         }
@@ -298,7 +328,11 @@ final class DayController
      * не спрашивали вовсе (прогон, выдуманные случаи), — и тогда он тот же, каким был до входа
      * в систему, так что проверки, которые звали его раньше, остаются верными.
      *
-     * @param bool  $canEdit можно ли править день
+     * Показ баллов тоже настройка: сколько знаков после запятой у них печатать, решает
+     * display.precision (§16), и приходит она сюда числом — считать её здесь нечем.
+     *
+     * @param int   $precision сколько знаков после запятой показывать у баллов
+     * @param bool  $canEdit   можно ли править день
      * @return array<string, mixed>
      */
     public static function screenData(
@@ -312,6 +346,7 @@ final class DayController
         callable $facts,
         int $noDataDays,
         int $weekFirstDay,
+        int $precision,
         bool $canEdit = false
     ): array {
         $latin = (string) $group['Instrument'];
@@ -395,7 +430,7 @@ final class DayController
             'paid' => $paid,
             'comment' => (string) ($dayRow['Комментарий'] ?? ''),
             'editor' => self::editorLine($dayRow),
-            'rows' => self::tableRows($rows, $paid),
+            'rows' => self::tableRows($rows, $paid, $precision),
             'calendar' => $calendar,
             'nav' => [
                 'Месяц' => CalendarNames::monthNominative((int) $first->format('n')),
@@ -445,6 +480,8 @@ final class DayController
      * @param list<array<string, mixed>>                                                     $rows      строки дня на правку (DayRepository::dayForEdit)
      * @param list<array{Фамилия: string, Имя: string, Статус: string, Учёт: int}>            $musicians музыканты группы
      * @param list<string>                                                                   $statuses  статусы из таблицы «Статусы»
+     * @param int                                                                            $minutesStep      шаг минут из настроек (§16)
+     * @param int                                                                            $editWindowDays   длина окна правки из настроек (§16)
      *
      * @return array<string, mixed>
      */
@@ -455,11 +492,16 @@ final class DayController
         ?array $dayRow,
         array $rows,
         array $musicians,
-        array $statuses
+        array $statuses,
+        int $minutesStep,
+        int $editWindowDays
     ): array {
-        return self::formShell($group, $date, $today) + [
+        return self::formShell($group, $date, $today, $editWindowDays) + [
             // Строки дня берутся как есть: оплата в них сырая, пересчёта нет вовсе.
-            'rows' => self::editRows($rows === [] ? self::rowsFromMusicians($musicians) : $rows),
+            'rows' => self::editRows(
+                $rows === [] ? self::rowsFromMusicians($musicians) : $rows,
+                $minutesStep
+            ),
             'statuses' => $statuses,
             'norm' => self::machineNumber($dayRow === null ? null : ($dayRow['НормаОплаты'] ?? null)),
             'comment' => $dayRow === null ? '' : (string) ($dayRow['Комментарий'] ?? ''),
@@ -473,11 +515,15 @@ final class DayController
      * из базы (editData) и она же после неудачного сохранения (saveData) — это одна форма,
      * и разойтись их шапки не должны.
      *
+     * Предупреждение об окне правки считается по его длине из настроек: сколько дней назад день
+     * ещё правится, решает заказчик (§16), а не текст программы.
+     *
      * @param array{Инструмент: string, Instrument: string, Ирм: string, НормаОплаты: float|null} $group
+     * @param int $editWindowDays длина окна правки из настроек (§16)
      *
      * @return array<string, mixed>
      */
-    private static function formShell(array $group, string $date, string $today): array
+    private static function formShell(array $group, string $date, string $today, int $editWindowDays): array
     {
         $latin = (string) $group['Instrument'];
 
@@ -487,7 +533,7 @@ final class DayController
             'title' => 'Правка работы группы ' . $group['Ирм'] . ' '
                 . CalendarNames::dateWeekdayPhrase($date) . ', ' . CalendarNames::dateText($date),
             'dayUrl' => self::dayUrl($latin, $date),
-            'warning' => EditWindow::warning($date, $today),
+            'warning' => EditWindow::warning($date, $today, $editWindowDays),
         ];
     }
 
@@ -506,6 +552,8 @@ final class DayController
      *
      * @param array{Инструмент: string, Instrument: string, Ирм: string, НормаОплаты: float|null} $group
      * @param list<string> $statuses
+     * @param int          $minutesStep    шаг минут из настроек (§16)
+     * @param int          $editWindowDays длина окна правки из настроек (§16)
      *
      * @return array<string, mixed>
      */
@@ -514,7 +562,9 @@ final class DayController
         string $date,
         string $today,
         DayDraft $draft,
-        array $statuses
+        array $statuses,
+        int $minutesStep,
+        int $editWindowDays
     ): array {
         $rows = [];
 
@@ -529,7 +579,7 @@ final class DayController
                 'Часы' => $hours,
                 'Минуты' => $minutes,
                 'ЧасыВарианты' => self::options(DayInput::hours(), $hours),
-                'МинутыВарианты' => self::options(DayInput::minutesFor($hours), $minutes),
+                'МинутыВарианты' => self::options(DayInput::minutesFor($hours, $minutesStep), $minutes),
                 'Оплата' => $row['Оплата'],
                 // Класс строки — только «не считается в среднем»: он берётся из карточки
                 // музыканта, а не из формы, и потому не зависит от того, что ввели.
@@ -537,7 +587,7 @@ final class DayController
             ];
         }
 
-        return self::formShell($group, $date, $today) + [
+        return self::formShell($group, $date, $today, $editWindowDays) + [
             'rows' => $rows,
             'statuses' => $statuses,
             'norm' => $draft->normText(),
@@ -549,15 +599,16 @@ final class DayController
     /**
      * Строки формы правки, готовые к печати: часы и минуты — двумя полями, оплата — сырая.
      *
-     * Минуты, которые не кратны шагу 5, в список всё равно добавляются: форма показывает то,
-     * что в базе. Молча округлить — значит потерять данные при первом же сохранении; в v2 форма
+     * Минуты, которые не кратны шагу из настроек, в список всё равно добавляются: форма показывает
+     * то, что в базе. Молча округлить — значит потерять данные при первом же сохранении; в v2 форма
      * делала ровно это (записка, §7, п. 57 расхождений).
      *
      * @param list<array<string, mixed>> $rows
+     * @param int                        $minutesStep шаг минут из настроек (§16)
      *
      * @return list<array<string, mixed>>
      */
-    private static function editRows(array $rows): array
+    private static function editRows(array $rows, int $minutesStep): array
     {
         $table = [];
 
@@ -574,7 +625,7 @@ final class DayController
                 'Часы' => $hours,
                 'Минуты' => $minutes,
                 'ЧасыВарианты' => self::options(DayInput::hours(), $hours),
-                'МинутыВарианты' => self::options(DayInput::minutesFor($hours), $minutes),
+                'МинутыВарианты' => self::options(DayInput::minutesFor($hours, $minutesStep), $minutes),
                 'Оплата' => self::machineNumber($row['Оплата'] ?? null),
                 // Класс строки — только «не считается в среднем»: статус меняется в форме,
                 // и класс, собранный на сервере, сразу устарел бы.
@@ -667,7 +718,7 @@ final class DayController
      *
      * @return list<array<string, string>>
      */
-    private static function tableRows(array $rows, bool $paid): array
+    private static function tableRows(array $rows, bool $paid, int $precision): array
     {
         $table = [];
         $number = 0;
@@ -696,7 +747,7 @@ final class DayController
                 'Неоплаченное' => $paid && $worked
                     ? Format::minutes((int) ($row['НеоплаченноеВремя'] ?? 0))
                     : '',
-                'Баллы' => self::points($row, $accounting, $worked),
+                'Баллы' => self::points($row, $accounting, $worked, $precision),
                 'Класс' => $class,
             ];
         }
@@ -707,13 +758,13 @@ final class DayController
     /**
      * @param array<string, mixed> $row
      */
-    private static function points(array $row, int $accounting, bool $worked): string
+    private static function points(array $row, int $accounting, bool $worked, int $precision): string
     {
         if ($accounting === 0) {
             return 'НЕ УЧИТЫВАЕТСЯ';
         }
 
-        return $worked ? Format::points((float) ($row['Баллы'] ?? 0.0)) : '';
+        return $worked ? Format::points((float) ($row['Баллы'] ?? 0.0), $precision) : '';
     }
 
     /**

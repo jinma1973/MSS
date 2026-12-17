@@ -3,8 +3,6 @@ declare(strict_types=1);
 
 namespace App\Domain\Points;
 
-use InvalidArgumentException;
-
 /**
  * Формула баллов: правила словами и на PHP.
  *
@@ -26,8 +24,10 @@ use InvalidArgumentException;
  *     NULL и 0 — разные вещи, поэтому сравнение идёт с NULL, а не через IF.
  *   - Порядок действий — как в v2: Время − Оплата / (Норма / 60), а не Оплата · 60 / Норма.
  *     Записи эквивалентны, но выбор сделан в пользу той, что стояла в старой системе.
- *   - Считаем точно (двойная точность), округляем при выводе: баллы — до трёх знаков,
- *     минуты и колонка «Оплата» на просмотре дня — до целого. Целое берётся округлением,
+ *   - Считаем точно (двойная точность), округляем при выводе: баллы — до знаков из настройки
+ *     «Знаков после запятой при выводе» (§16), минуты и колонка «Оплата» на просмотре дня — до
+ *     целого. Сколько знаков у баллов, сюда приходит аргументом: здесь формула, а не настройки,
+ *     и потому округление проверяется на любом числе знаков. Целое берётся округлением,
  *     а не отбрасыванием: `CAST(x AS SIGNED)` в MariaDB округляет до ближайшего целого, и в v2
  *     стоял именно он. Отбрасывание показало бы заказчику числа, которых он никогда не видел.
  *   - Среднее округляется до шести знаков перед тем, как по нему считаются баллы: среднее
@@ -49,17 +49,11 @@ final class PointsFormula
     public const HOURS_PER_DAY = 24;
     public const MAX_WORKED_MINUTES = self::HOURS_PER_DAY * self::MINUTES_PER_HOUR;
 
-    /** Шаг ввода минут. В v3 это настройка (architecture.md §16), здесь — значение по умолчанию. */
-    public const MINUTE_STEP = 5;
-
     /**
      * Статус «работал». Список статусов берётся из таблицы Статусы; это значение —
      * часть формулы, а не пункт списка, поэтому живёт здесь, а не в базе.
      */
     public const WORKING_STATUS = 'ОК';
-
-    /** Знаков после запятой при выводе баллов — настройка, здесь значение по умолчанию. */
-    public const DISPLAY_PRECISION = 3;
 
     /**
      * Знаков, до которых округляется среднее, прежде чем по нему считаются баллы.
@@ -76,48 +70,6 @@ final class PointsFormula
 
     private function __construct()
     {
-    }
-
-    // ─── Проверка ввода ────────────────────────────────────────────────────────────
-
-    /**
-     * Часы 0..24, минуты кратны шагу, и 24 часа возможны только с нулём минут:
-     * 24:00 — это верхняя граница суток, а не «24 часа 5 минут».
-     */
-    public static function isValidWorkTime(int $hours, int $minutes): bool
-    {
-        if ($hours < 0 || $hours > self::HOURS_PER_DAY) {
-            return false;
-        }
-        if ($minutes < 0 || $minutes >= self::MINUTES_PER_HOUR) {
-            return false;
-        }
-        if ($minutes % self::MINUTE_STEP !== 0) {
-            return false;
-        }
-
-        return $hours !== self::HOURS_PER_DAY || $minutes === 0;
-    }
-
-    /**
-     * Время работы в минутах — то, что ложится в Занятость.Время.
-     *
-     * @throws InvalidArgumentException если часы или минуты вне правил
-     */
-    public static function workedMinutes(int $hours, int $minutes): int
-    {
-        if (!self::isValidWorkTime($hours, $minutes)) {
-            throw new InvalidArgumentException(sprintf(
-                'Недопустимое время работы: %d:%02d (часы 0..%d, минуты кратны %d, у %d часов минут 0)',
-                $hours,
-                $minutes,
-                self::HOURS_PER_DAY,
-                self::MINUTE_STEP,
-                self::HOURS_PER_DAY
-            ));
-        }
-
-        return $hours * self::MINUTES_PER_HOUR + $minutes;
     }
 
     // ─── Расчёт ───────────────────────────────────────────────────────────────────
@@ -187,7 +139,7 @@ final class PointsFormula
      * Баллы строки. Вне среднего (не учитывается или статус не «ОК») — ровно ноль.
      * Сумма баллов по группе за день равна нулю по построению: это отклонения от среднего
      * одного и того же набора строк. Ноль выходит не точный, а с точностью до округления
-     * среднего: около 10⁻⁷ балла, то есть в четвёртом знаке — за пределами показываемых трёх.
+     * среднего: около 10⁻⁷ балла, то есть за пределами показываемых знаков.
      */
     public static function points(float $unpaidMinutes, ?float $averageUnpaidMinutes, bool $counted): float
     {
@@ -229,9 +181,15 @@ final class PointsFormula
         return (int) round($unpaidMinutes);
     }
 
-    /** Баллы на экране: единое округление до трёх знаков — и для таблиц, и для диаграммы. */
-    public static function roundForDisplay(float $points): float
+    /**
+     * Баллы на экране: единое округление — и для таблиц, и для диаграммы.
+     *
+     * Знаков — из настройки «Знаков после запятой при выводе» (§16), и приходят они аргументом:
+     * второй её копии здесь нет. Округление живёт в одном месте, потому что по нему сходятся
+     * все экраны: баллы строки, итог и сумма на диаграмме должны быть одним числом.
+     */
+    public static function roundForDisplay(float $points, int $precision): float
     {
-        return round($points, self::DISPLAY_PRECISION);
+        return round($points, $precision);
     }
 }

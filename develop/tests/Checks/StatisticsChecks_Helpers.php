@@ -191,8 +191,12 @@ trait StatisticsChecks_Helpers
      * Экран статистики — честный вызов StatsController::screenData().
      *
      * Для выдуманных случаев используются значения по умолчанию (COLUMNS=5, пределы шкалы
-     * дней=6 и месяцев=16, границы учёта из константы BOUNDS). Для базы — параметры
-     * передаются из database().
+     * дней=6 и месяцев=16, знаков у баллов=3, границы учёта из константы BOUNDS). Для базы —
+     * параметры передаются из database().
+     *
+     * Знаки у баллов — умолчание настройки display.precision (§16). Число стоит значением
+     * по умолчанию, а не константой: у trait констант нет, а настройку проверка не читает —
+     * экрану она уходит этим самым числом, как на самой странице.
      *
      * @param array{'level': int,
      *              'periods': list<array{'key': string, 'start': string, 'end': string, 'label': string}>,
@@ -202,6 +206,7 @@ trait StatisticsChecks_Helpers
      * @param array{'Инструмент': string, 'Instrument': string, 'Ирм': string,
      *              'НормаОплаты': float|null}|null $group
      * @param array{'ПерваяДата': string|null, 'ПоследняяДата': string|null}|null $bounds
+     * @param int $precision знаки после запятой у баллов на экране: умолчание настройки §16
      *
      * @return array<string, mixed>
      */
@@ -212,7 +217,8 @@ trait StatisticsChecks_Helpers
         ?array $group = null,
         ?array $bounds = null,
         int $daysLimit = 6,
-        int $monthsYearsLimit = 16
+        int $monthsYearsLimit = 16,
+        int $precision = 3
     ): array {
         $group = $group ?? [
             'Инструмент' => 'test_group',
@@ -229,7 +235,8 @@ trait StatisticsChecks_Helpers
             $bounds,
             $columns,
             $daysLimit,
-            $monthsYearsLimit
+            $monthsYearsLimit,
+            $precision
         );
     }
 
@@ -471,10 +478,10 @@ trait StatisticsChecks_Helpers
 
     // ─── Числа и цвета ──────────────────────────────────────────────────────────────────────
 
-    /** Подпись баллов: три знака после запятой, запятая. */
-    private static function pointsText(float $value): string
+    /** Подпись баллов: три знака (умолчание настройки display.precision, §16) и запятая. */
+    private static function pointsText(float $value, int $precision = 3): string
     {
-        return Format::points($value);
+        return Format::points($value, $precision);
     }
 
     /** Цвет клетки: PointsColor::of возвращает без '#', и здесь тоже без '#'. */

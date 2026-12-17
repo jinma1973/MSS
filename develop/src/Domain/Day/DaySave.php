@@ -25,7 +25,7 @@ use App\Domain\Points\PointsFormula;
  *   - часы, минуты и оплата проверяются, а не приводятся `(int)`: в v2 в базу попадало любое
  *     присланное число, включая «24 ч 30 мин» и отрицательную оплату;
  *   - время считается правилом из DayInput — единственным местом, где записано «в сутках 24 часа,
- *     минуты шагом 5». В v2 тех же правил было три и разных;
+ *     минуты шагом из настройки». В v2 тех же правил было три и разных;
  *   - статус обязан быть из списка статусов группы: `Статус` — это тип `set(...)`, и чужое слово
  *     в него всё равно не влезет;
  *   - пустое поле нормы — это NULL («день не оплачивался»), а не ноль: в v2 пустая строка уезжала
@@ -70,18 +70,21 @@ final class DaySave
      * Разобрать то, что прислала форма, и сказать, можно ли это писать.
      *
      * Предел длины комментария приходит аргументом: он принадлежит колонке `Дни.Комментарий`
-     * (§9 схемы), а не этому файлу, и второй его копии здесь не будет.
+     * (§9 схемы), а не этому файлу, и второй его копии здесь не будет. Шаг минут — так же:
+     * это настройка «Шаг минут при вводе» (§16), и читается она там, где есть настройки.
      *
      * @param array<string, mixed> $post запрос как есть: лишние поля не мешают
      * @param list<string> $statuses список статусов группы (из таблицы `Статусы`)
      * @param list<array<string, mixed>> $musicians музыканты группы (Фамилия, Имя, Учёт)
      * @param int $commentLimit сколько знаков помещается в колонку комментария
+     * @param int $minutesStep шаг минут из настройки «Шаг минут при вводе»
      */
     public static function read(
         array $post,
         array $statuses,
         array $musicians,
-        int $commentLimit
+        int $commentLimit,
+        int $minutesStep
     ): DayDraft {
         $errors = [];
         $fields = self::fields($post);
@@ -105,7 +108,7 @@ final class DaySave
         $seen = [];
         $rows = [];
         foreach ($numbers as $number) {
-            $rows[] = self::row($number, $fields[$number], $statuses, $known, $seen, $errors);
+            $rows[] = self::row($number, $fields[$number], $statuses, $minutesStep, $known, $seen, $errors);
         }
 
         $worked = false;
@@ -218,6 +221,7 @@ final class DaySave
      *
      * @param array<string, string> $fields поля этой строки (части может не хватать)
      * @param list<string> $statuses
+     * @param int $minutesStep шаг минут из настройки
      * @param array<string, int> $known
      * @param array<string, true> $seen фамилии-имена, которые уже встретились в форме
      * @param list<string> $errors
@@ -227,6 +231,7 @@ final class DaySave
         int $number,
         array $fields,
         array $statuses,
+        int $minutesStep,
         array $known,
         array &$seen,
         array &$errors
@@ -276,10 +281,10 @@ final class DaySave
         if ($minutesInput === null
             || $minutesInput < 0
             || $minutesInput >= 60
-            || $minutesInput % DayInput::MINUTES_STEP !== 0) {
-            $errors[] = $who . ': минуты — 0, ' . DayInput::MINUTES_STEP . ' … '
-                . (60 - DayInput::MINUTES_STEP) . '.';
-        } elseif (!DayInput::isValidMinutes($minutesInput, $hours)) {
+            || $minutesInput % $minutesStep !== 0) {
+            $errors[] = $who . ': минуты — 0, ' . $minutesStep . ' … '
+                . (60 - $minutesStep) . '.';
+        } elseif (!DayInput::isValidMinutes($minutesInput, $hours, $minutesStep)) {
             $errors[] = $who . ': при ' . DayInput::MAX_HOURS . ' часах минут быть не может — только 0.';
         }
 
@@ -289,9 +294,9 @@ final class DaySave
         $time = 0;
         if ($hoursInput !== null && DayInput::isValidHours($hoursInput)
             && $minutesInput !== null && $minutesInput >= 0 && $minutesInput < 60
-            && $minutesInput % DayInput::MINUTES_STEP === 0
-            && DayInput::isValidMinutes($minutesInput, $hoursInput)) {
-            $time = DayInput::time($hours, $minutes);
+            && $minutesInput % $minutesStep === 0
+            && DayInput::isValidMinutes($minutesInput, $hoursInput, $minutesStep)) {
+            $time = DayInput::time($hours, $minutes, $minutesStep);
         }
 
         $paymentText = $fields['Оплата'] ?? '';

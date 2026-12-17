@@ -3,13 +3,13 @@ declare(strict_types=1);
 
 namespace App\Tests\Checks;
 
-use App\Domain\Points\PointsFormula;
 use App\Http\Controller\DayController;
 use App\Infrastructure\Database\DayRepository;
 use App\Infrastructure\Database\MetaRepository;
 use App\Infrastructure\Database\SettingsRepository;
 use App\Support\Config\Config;
 use App\Support\Config\Settings;
+use App\Support\Date\DateText;
 use App\Support\View\View;
 use App\Tests\Support\CheckRunner;
 use PDO;
@@ -55,6 +55,12 @@ final class DayScreenChecks
     /** Порог «нет данных» и первый день недели: значения по умолчанию (§16). */
     private const NO_DATA_DAYS = 5;
     private const WEEK_FIRST_DAY = 1;
+
+    /**
+     * Знаков после запятой у баллов — из настройки display.precision (§16), здесь задано числом:
+     * проверка чистая, а ожидание — «три знака», как в v2.
+     */
+    private const PRECISION = 3;
 
     /** Сколько расхождений показывать в списочных случаях: остальное только портит отчёт. */
     private const SHOWN_PROBLEMS = 5;
@@ -571,7 +577,9 @@ final class DayScreenChecks
         $settings = new Settings($config, new SettingsRepository($pdo));
         $noDataDays = $settings->int('calendar.no_data_days');
         $weekFirstDay = $settings->int('calendar.week_first_day');
-        $today = date('Y-m-d');
+        // «Сегодня» считается тем же правилом, что и на странице: сутки начинаются со сдвигом
+        // дня (настройка calendar.day_offset, §16), иначе проверка смотрела бы на другой день.
+        $today = DateText::today($settings->int('calendar.day_offset'));
         $days = new DayRepository($pdo);
 
         $paid = self::pickDay($pdo, 'd.НормаОплаты > 0');
@@ -635,7 +643,8 @@ final class DayScreenChecks
             $bounds,
             self::repositoryFacts($days, $instrument),
             $noDataDays,
-            $weekFirstDay
+            $weekFirstDay,
+            self::PRECISION
         );
 
         $table = self::table($data);
@@ -1006,8 +1015,8 @@ final class DayScreenChecks
     private static function points(float $value): string
     {
         return number_format(
-            round($value, PointsFormula::DISPLAY_PRECISION),
-            PointsFormula::DISPLAY_PRECISION,
+            round($value, self::PRECISION),
+            self::PRECISION,
             ',',
             ''
         );
@@ -1072,6 +1081,7 @@ final class DayScreenChecks
             self::factsCallback($facts, $range),
             self::NO_DATA_DAYS,
             $weekFirstDay,
+            self::PRECISION,
             $canEdit
         );
     }

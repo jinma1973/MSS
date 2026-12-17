@@ -7,9 +7,12 @@ use App\Domain\Auth\Rights;
 use App\Domain\Auth\User;
 use App\Infrastructure\Database\Connection;
 use App\Infrastructure\Database\GroupRepository;
+use App\Infrastructure\Database\SettingsRepository;
 use App\Infrastructure\Database\SqlLog;
 use App\Infrastructure\Database\StatsRepository;
 use App\Support\Config\Config;
+use App\Support\Config\Settings;
+use App\Support\Date\DateText;
 use App\Support\Security\Csrf;
 use App\Support\Session\Flash;
 use App\Support\View\View;
@@ -162,7 +165,8 @@ final class SettingsGroupsController
      *
      * @param list<array{Инструмент: string, Instrument: string, Ирм: string, НормаОплаты: float|null}> $groups
      * @param array<string, array{Музыканты: int, Дни: int}> $counts записи за группами, по русскому имени
-     * @param string $today сегодняшняя дата, ГГГГ-ММ-ДД — дата в адресе статистики
+     * @param string $today сегодняшняя дата, ГГГГ-ММ-ДД — дата в адресе статистики; считается она
+     *                      по настройке calendar.day_offset (§16), а приходит сюда значением
      * @param list<string> $errors
      *
      * @return array{title: string, rows: list<array<string, mixed>>, flash: string|null, errors: list<string>}
@@ -215,11 +219,15 @@ final class SettingsGroupsController
     {
         $pdo = Connection::create((array) $this->config->get('db', []), $this->sqlLog);
         $groups = new GroupRepository($pdo);
+        $settings = new Settings($this->config, new SettingsRepository($pdo));
 
         $this->view->render('settings/groups.php', self::screenData(
             $groups->all(),
             $groups->counts(),
-            date('Y-m-d'),
+            // Сегодняшний день — по настройке calendar.day_offset (§16), а не по часам сервера:
+            // ссылка на статистику должна вести на тот день, который считается сегодняшним
+            // везде в системе, включая полночь.
+            DateText::today($settings->int('calendar.day_offset')),
             Flash::take(),
             $errors,
         ), $status);

@@ -16,6 +16,7 @@ use App\Infrastructure\Database\SqlLog;
 use App\Infrastructure\Database\StatsRepository;
 use App\Support\Config\Config;
 use App\Support\Config\Settings;
+use App\Support\Date\DateText;
 use App\Support\View\Format;
 use App\Support\View\View;
 use DateTimeImmutable;
@@ -87,19 +88,22 @@ final class StatsController
 
         // Соединение со счётчиком запросов (§16): время каждого запроса уходит в подвал страницы.
         $pdo = Connection::create((array) $this->config->get('db', []), $this->sqlLog);
+        // Настройки читаются один раз на экран: каждое обращение к ним — отдельный запрос
+        // к таблице «Настройки» (§16), и на строку музыканта таких обращений быть не должно.
+        $settings = new Settings($this->config, new SettingsRepository($pdo));
+        // «Сегодня» считается по настройке calendar.day_offset (§16), и нужно оно раньше группы:
+        // из него собирается ссылка на статистику в списке групп при отказе.
+        $today = DateText::today($settings->int('calendar.day_offset'));
         $groups = new GroupRepository($pdo);
         $group = $groups->byLatin($latin) ?? $groups->byRussian($latin);
 
         if ($group === null || $level === null || !DayState::isDate($date)) {
-            $this->notFound($groups);
+            $this->notFound($groups, $today);
 
             return;
         }
 
         $instrument = $group['Инструмент'];
-        // Настройки читаются один раз на экран: три числа, три обращения к таблице «Настройки»
-        // за строкой каждого ключа (§16).
-        $settings = new Settings($this->config, new SettingsRepository($pdo));
 
         $this->view->render('statistics/show.php', self::screenData(
             $group,
@@ -108,7 +112,8 @@ final class StatsController
             (new MetaRepository($pdo))->dates($instrument),
             $settings->int('statistics.columns_per_table'),
             $settings->int('statistics.color_limit_days'),
-            $settings->int('statistics.color_limit_months_years')
+            $settings->int('statistics.color_limit_months_years'),
+            $settings->int('display.precision')
         ));
     }
 
@@ -137,6 +142,7 @@ final class StatsController
      *                               РабочихСтрок: array<string, int>, Корректировка: float}>,
      *              from: string, to: string, correctionDays: int} $matrix
      * @param array{ПерваяДата: string|null, ПоследняяДата: string|null} $bounds
+     * @param int $precision сколько знаков после запятой показывать у баллов (§16)
      *
      * @return array<string, mixed>
      */
@@ -147,7 +153,8 @@ final class StatsController
         array $bounds,
         int $columnsPerTable,
         int $daysLimit,
-        int $monthsYearsLimit
+        int $monthsYearsLimit,
+        int $precision
     ): array {
         $latin = (string) $group['Instrument'];
         $level = (int) $matrix['level'];
@@ -181,7 +188,7 @@ final class StatsController
         }
 
         // Числа строк считаются один раз: и таблица, и сводная таблица берут готовое.
-        $rows = self::rows($matrix['rows'], $blocks, $showCorrection, $limit);
+        $rows = self::rows($matrix['rows'], $blocks, $showCorrection, $limit, $precision);
 
         // «Нет данных» — когда группа не работала ни в одном дне учётного периода вовсе: тогда
         // у неё и столбцов не бывает. Месяц, в котором группа не работала, — не «нет данных»:
@@ -259,6 +266,7 @@ final class StatsController
      *                   РабочихСтрок: array<string, int>, Корректировка: float}> $matrixRows
      * @param list<array{columns: list<array{key: string, start: string, end: string, label: string}>,
      *                   range: string, partial: bool, padding: int}> $blocks
+     * @param int $precision сколько знаков после запятой показывать у баллов (§16)
      *
      * @return list<array{Фамилия: string, Имя: string, total: string, totalColor: string,
      *                    blocks: list<array{cells: list<array{text: string, purple: bool, color: string}>,
@@ -266,7 +274,13 @@ final class StatsController
      *                                       partialTotal: string, partialColor: string,
      *                                       correction: string|null, correctionColor: string}>}>
      */
-    private static function rows(array $matrixRows, array $blocks, bool $showCorrection, float $limit): array
+    private static function rows(
+        array $matrixRows,
+        array $blocks,
+        bool $showCorrection,
+        float $limit,
+        int $precision
+    ): array
     {
         $rows = [];
 
@@ -290,7 +304,7 @@ final class StatsController
                     $running += $points;
                     $blockTotal += $points;
                     $cells[] = [
-                        'text' => Format::points($points),
+                        'text' => Format::points($points, $precision),
                         'purple' => $cell['purple'],
                         'color' => $cell['color'],
                     ];
@@ -298,12 +312,12 @@ final class StatsController
 
                 $outBlocks[] = [
                     'cells' => $cells,
-                    'blockTotal' => Format::points($blockTotal),
+                    'blockTotal' => Format::points($blockTotal, $precision),
                     'blockColor' => PointsColor::of($blockTotal, $limit),
-                    'partialTotal' => Format::points($running),
+                    'partialTotal' => Format::points($running, $precision),
                     'partialColor' => PointsColor::of($running, $limit),
                     'correction' => $showCorrection
-                        ? Format::points((float) $row['Корректировка'])
+                        ? Format::points((float) $row['Корректировка'], $precision)
                         : null,
                     'correctionColor' => $showCorrection
                         ? PointsColor::of((float) $row['Корректировка'], $limit)
@@ -320,7 +334,7 @@ final class StatsController
                 'Имя' => (string) $row['Имя'],
                 // Итог по всей строке — это нарастающая сумма к концу последнего блока; отдельно
                 // её не считаем, чтобы две суммы одного и того же не могли разойтись.
-                'total' => Format::points($running),
+                'total' => Format::points($running, $precision),
                 'totalColor' => PointsColor::of($running, $limit),
                 'totalWorking' => $totalWorking,
                 'blocks' => $outBlocks,
@@ -498,19 +512,21 @@ final class StatsController
     /**
      * Несуществующий адрес: 404 и список групп со ссылкой на статистику каждой.
      *
-     * Список тот же, что у экрана дня и суммы, но ссылки ведут на статистику. Дата — сегодняшняя:
-     * у экрана статистики дата в адресе обязательна, а «сегодня» — единственный день, который
-     * известен без чтения границ учёта каждой группы (границы читаются только у той группы,
-     * которую открывают).
+     * Список тот же, что у экрана дня и суммы, но ссылки ведут на статистику. Дата — сегодняшняя
+     * по настройке calendar.day_offset (§16): у экрана статистики дата в адресе обязательна,
+     * а «сегодня» — единственный день, который известен без чтения границ учёта каждой группы
+     * (границы читаются только у той группы, которую открывают).
+     *
+     * @param string $today сегодняшний день, посчитанный по настройке calendar.day_offset (§16)
      */
-    private function notFound(GroupRepository $groups): void
+    private function notFound(GroupRepository $groups, string $today): void
     {
         $list = [];
 
         foreach ($groups->all() as $group) {
             $list[] = [
                 'Название' => $group['Ирм'],
-                'Ссылка' => self::address((string) $group['Instrument']) . '/' . date('Y-m-d'),
+                'Ссылка' => self::address((string) $group['Instrument']) . '/' . $today,
             ];
         }
 

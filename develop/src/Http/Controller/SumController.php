@@ -11,8 +11,11 @@ use App\Infrastructure\Database\Connection;
 use App\Infrastructure\Database\GroupRepository;
 use App\Infrastructure\Database\MetaRepository;
 use App\Infrastructure\Database\PeriodRepository;
+use App\Infrastructure\Database\SettingsRepository;
 use App\Infrastructure\Database\SqlLog;
 use App\Support\Config\Config;
+use App\Support\Config\Settings;
+use App\Support\Date\DateText;
 use App\Support\View\Format;
 use App\Support\View\View;
 use InvalidArgumentException;
@@ -40,8 +43,10 @@ use InvalidArgumentException;
  * Единственное, что решается здесь, — какой из трёх видов показать и что напечатать, если период
  * не понять или показывать нечего.
  *
- * «Сегодня» берётся как есть — часовым поясом из настроек, как на экране дня: им закрывается период
- * у группы без дней.
+ * «Сегодня» считается по настройке calendar.day_offset (§16) и ровно в одном месте —
+ * DateText::today, как на экране дня: им закрывается период у группы без дней. Запись даты
+ * в строке периода и знаков у баллов тоже настройки (§16), и приходят они сюда числами:
+ * сборка данных чистая и настроек не читает.
  */
 final class SumController
 {
@@ -89,8 +94,15 @@ final class SumController
         }
 
         $instrument = $group['Инструмент'];
+        $settings = new Settings($this->config, new SettingsRepository($pdo));
         $bounds = (new MetaRepository($pdo))->dates($instrument);
-        $period = PeriodRange::of($from, $to, $bounds['ПерваяДата'], $bounds['ПоследняяДата'], date('Y-m-d'));
+        $period = PeriodRange::of(
+            $from,
+            $to,
+            $bounds['ПерваяДата'],
+            $bounds['ПоследняяДата'],
+            DateText::today($settings->int('calendar.day_offset'))
+        );
         $mode = self::mode($period, $view, $details);
 
         // Запрос выполняется только тот, который нужен показанному виду: «дни и часы работы» — это
@@ -113,7 +125,9 @@ final class SumController
             $days,
             self::address($latin),
             $from,
-            $to
+            $to,
+            $settings->int('display.precision'),
+            $settings->text('calendar.date_format')
         );
 
         // Диаграмма собирается отдельным шаблоном: она целиком помещается в строку и потому
@@ -168,6 +182,8 @@ final class SumController
      *                                      итог «Вся группа», картинка.
      *
      * @param array{Инструмент: string, Instrument: string, Ирм: string, НормаОплаты: float|null} $group
+     * @param int    $precision  сколько знаков после запятой показывать у баллов (§16)
+     * @param string $dateFormat запись даты в строке периода: слово из списка (§16)
      * @param list<array{Фамилия: string, Имя: string, Баллы: float, РабочихСтрок: int}> $points
      * @param array{calendarDays: int, group: array{РабочихДат: int, НерабочихДат: int},
      *              musicians: list<array{Фамилия: string, Имя: string, Время: int, РабочиеДни: int,
@@ -183,14 +199,16 @@ final class SumController
         array $days,
         string $address,
         ?string $from,
-        ?string $to
+        ?string $to,
+        int $precision,
+        string $dateFormat
     ): array {
         $shownFrom = (string) $period->from;
         $shownTo = (string) $period->to;
         $periodText = $period->from === null || $period->to === null
             ? ''
-            : 'с ' . CalendarNames::dateNumeric($period->from)
-                . ' по ' . CalendarNames::dateNumeric($period->to);
+            : 'с ' . CalendarNames::dateNumeric($period->from, $dateFormat)
+                . ' по ' . CalendarNames::dateNumeric($period->to, $dateFormat);
 
         // Заголовок — слова v2 (show_sum.php) без принудительных переводов строки, которые там были:
         // «Баллы группы скрипок за период с 01.09.2026 по 30.09.2026» и, в режиме дней и часов,
@@ -220,10 +238,10 @@ final class SumController
             // Режим «дни и часы работы» переживает смену периода: в v2 форма передавала его скрытым
             // полем. Вид «диаграмма» не переживает — и в v2 таблица тоже возвращалась к умолчанию.
             'keepDetails' => $mode === self::MODE_DETAILS,
-            'rows' => self::pointsRows($mode, $points),
+            'rows' => self::pointsRows($mode, $points, $precision),
             'daysRows' => self::daysRows($mode, $days),
             'footer' => self::footer($mode, $days),
-            'svg' => self::diagram($mode, $points),
+            'svg' => self::diagram($mode, $points, $precision),
         ];
     }
 
@@ -279,7 +297,7 @@ final class SumController
      *
      * @return list<array{Фамилия: string, Имя: string, Баллы: string, Цвет: string, Нерабочий: bool}>
      */
-    private static function pointsRows(string $mode, array $points): array
+    private static function pointsRows(string $mode, array $points, int $precision): array
     {
         if ($mode !== self::MODE_TABLE) {
             return [];
@@ -291,7 +309,7 @@ final class SumController
             $rows[] = [
                 'Фамилия' => $row['Фамилия'],
                 'Имя' => $row['Имя'],
-                'Баллы' => Format::points($row['Баллы']),
+                'Баллы' => Format::points($row['Баллы'], $precision),
                 'Цвет' => PointsColor::of($row['Баллы']),
                 'Нерабочий' => $row['РабочихСтрок'] === 0,
             ];
@@ -386,7 +404,7 @@ final class SumController
      *               rows: list<array{Название: string, Баллы: string, Цвет: string, Верх: string,
      *                                Середина: string, Точка: string, Подпись: string, X: string}>}
      */
-    private static function diagram(string $mode, array $points): array
+    private static function diagram(string $mode, array $points, int $precision): array
     {
         $count = count($points);
         $values = array_map(static fn (array $row): float => $row['Баллы'], $points);
@@ -397,7 +415,7 @@ final class SumController
             foreach ($points as $index => $row) {
                 $rows[] = [
                     'Название' => $row['Фамилия'] . ' ' . $row['Имя'],
-                    'Баллы' => Format::points($row['Баллы']),
+                    'Баллы' => Format::points($row['Баллы'], $precision),
                     'Цвет' => PointsColor::of($row['Баллы']),
                     'Верх' => PointsDiagram::num(PointsDiagram::rowTop($index)),
                     'Середина' => PointsDiagram::num(PointsDiagram::centreY($index)),

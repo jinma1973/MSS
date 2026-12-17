@@ -17,6 +17,7 @@ use App\Http\Controller\LoginController;
 use App\Http\Controller\SettingsGroupController;
 use App\Http\Controller\SettingsGroupsController;
 use App\Http\Controller\SettingsMaintenanceController;
+use App\Http\Controller\SettingsParamsController;
 use App\Http\Controller\SettingsUsersController;
 use App\Http\Controller\StatsController;
 use App\Http\Controller\SumController;
@@ -158,7 +159,8 @@ $router->get('/', [$home, 'index'], Rights::VIEW);
 $health = new HealthController($config, $view, $sqlLog);
 $router->get('/_health', [$health, 'index'], Rights::SERVICE);
 
-// Проверки вместо PHPUnit: Composer на хосте недоступен, vendor/ выгрузить нечем (architecture.md §1).
+// Проверки вместо PHPUnit: Composer на хосте недоступен, vendor/ выгрузить нечем
+// (architecture.md §1).
 // Право «Техобслуживание» (§5): проверки ходят по всей базе и показывают её содержимое, поэтому
 // открыты только тому, кто отвечает за всю систему. Набор случаев здесь тот же, что в консольном
 // прогоне (tests/run.php): страница и консоль вызывают одни и те же файлы, а не два похожих списка.
@@ -233,11 +235,22 @@ $router->post('/settings/group/{group}', [$groupSettings, 'action'], Rights::ADM
 // переключатель один на всю базу, поэтому группы в адресе у него нет и быть не может, а право —
 // старшее («Техобслуживание», решение 85). Им же открываются список групп и проверки (решение 74).
 // Действий два, адрес один: они различаются именем нажатой кнопки («close» и «open»), и имя это
-// называет то, что случится. Ответ — перенаправление сюда же (303): обновление страницы не повторяет
-// запись. В v2 переключатель был ссылкой в служебной мелочи, и состояния на ней видно не было.
+// называет то, что случится. Ответ — перенаправление сюда же (303): обновление страницы
+// не повторяет запись. В v2 переключатель был ссылкой в служебной мелочи, и состояния
+// на ней видно не было.
 $maintenance = new SettingsMaintenanceController($config, $view, $sqlLog);
 $router->get('/settings/maintenance', [$maintenance, 'index'], Rights::SERVICE);
 $router->post('/settings/maintenance', [$maintenance, 'action'], Rights::SERVICE);
+
+// Параметры: правила-числа, общие для всех групп (§5 и §16). Экран тоже системный: настройки
+// у всех групп одни и те же, поэтому группы в адресе у него нет, а право — «Техобслуживание».
+// Действие одно — сохранить: полей десяток, а кнопка одна, и запись идёт одной сделкой. Ответ —
+// перенаправление сюда же (303), чтобы обновление страницы не сохраняло значения второй раз.
+// Группа «Сессия и служебное» на экран не попала: эти настройки нужны раньше, чем приложение
+// узнаёт, где база (решение 96), и остались в config.php.
+$params = new SettingsParamsController($config, $view, $sqlLog);
+$router->get('/settings/params', [$params, 'index'], Rights::SERVICE);
+$router->post('/settings/params', [$params, 'action'], Rights::SERVICE);
 
 // Вход и выход (§5, решения 68–69). Права у них нет: с правом на вход не вошёл бы никто.
 // Выход — отдельный адрес, и он принимает и GET, и POST: «выход» в раскладке — ссылка, а форма
@@ -260,7 +273,8 @@ $method = strtoupper((string) ($_SERVER['REQUEST_METHOD'] ?? 'GET'));
 $path = (string) (parse_url((string) ($_SERVER['REQUEST_URI'] ?? '/'), PHP_URL_PATH) ?: '/');
 
 // Запасной вариант, если перезапись когда-нибудь отключат: /index.php?r=путь
-if (in_array($path, [APP_BASE . '/index.php', APP_BASE . '/', APP_BASE], true) && isset($_GET['r'])) {
+if (in_array($path, [APP_BASE . '/index.php', APP_BASE . '/', APP_BASE], true)
+    && isset($_GET['r'])) {
     $path = APP_BASE . '/' . ltrim((string) $_GET['r'], '/');
 }
 

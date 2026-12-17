@@ -48,6 +48,14 @@ final class DayChecks
     /** Сколько примеров расхождений показывать — остальное только портит отчёт. */
     private const SHOWN_PROBLEMS = 5;
 
+    /**
+     * Знаки после запятой у баллов на экране — умолчание настройки display.precision (§16).
+     *
+     * Число записано здесь значением, а не прочитано из настроек: проверка повторяет правило
+     * показа своим счётом, а формуле оно уходит тем самым числом, которое настройка даёт экрану.
+     */
+    private const DISPLAY_PRECISION = 3;
+
     public static function run(CheckRunner $runner, ?PDO $pdo): void
     {
         $runner->group('День из базы: разбор случаев');
@@ -291,7 +299,10 @@ final class DayChecks
             $formula = $formulaRows[$index];
             $counted = PointsFormula::counted($formula['accounting'], $formula['status']);
             $unpaid = PointsFormula::unpaidMinutes($formula['worked'], $formula['payment'], $formula['norm']);
-            $points = PointsFormula::roundForDisplay(PointsFormula::points($unpaid, $average, $counted));
+            $points = PointsFormula::roundForDisplay(
+                PointsFormula::points($unpaid, $average, $counted),
+                self::DISPLAY_PRECISION
+            );
             $payment = PointsFormula::paymentOnView($formula['worked'], $unpaid, $formula['norm']);
             $minutes = PointsFormula::minutesForDisplay($unpaid);
 
@@ -310,15 +321,16 @@ final class DayChecks
                 (float) $viewRow['НеоплаченноеВремя'],
                 0.0
             );
-            // Баллы показываются округлением до трёх знаков, и обе половины округляет PHP:
-            // ROUND(x, 3) в MariaDB для чисел с плавающей точкой округляет «к чётному» и на ровно
-            // половине третьего знака даёт другое число, чем PHP и v2. Сверяем то, что покажет экран.
+            // Баллы показываются округлением до трёх знаков — умолчание настройки display.precision
+            // (§16), — и обе половины округляет PHP: ROUND(x, 3) в MariaDB для чисел с плавающей
+            // точкой округляет «к чётному» и на ровно половине третьего знака даёт другое число,
+            // чем PHP и v2. Сверяем то, что покажет экран.
             self::sameNumber(
                 $problems,
                 $who,
                 'баллы',
                 $points,
-                PointsFormula::roundForDisplay((float) $viewRow['Баллы']),
+                PointsFormula::roundForDisplay((float) $viewRow['Баллы'], self::DISPLAY_PRECISION),
                 1e-6
             );
             self::sameOptionalNumber($problems, $who, 'оплата на просмотре', $payment, $viewRow['Оплата'], 0.0);

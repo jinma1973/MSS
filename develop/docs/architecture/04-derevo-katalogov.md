@@ -30,7 +30,8 @@
                              статистики: уровень, столбцы, клетки, итоги), LoginController (вход
                              и выход), SettingsUsersController («Музыканты группы»),
                              SettingsGroupsController («Группы»), SettingsGroupController («Группа»),
-                             SettingsMaintenanceController («Техобслуживание»: переключатель базы)
+                             SettingsMaintenanceController («Техобслуживание»: переключатель базы),
+                             SettingsParamsController («Параметры»: настройки-правила)
       Http/Middleware/       DevGateway — шлюз разработки; AuthGate — право маршрута и охват
                              группы (§5, решение 67)
       Infrastructure/Database/  Connection — PDO; SqlLog — счётчик запросов (текст и время),
@@ -75,7 +76,7 @@
       statistics/            экран статистики: show.php (блоки столбцов, клетки, итоги)
       settings/              users.php — «Музыканты группы», card.php — карточка человека (старшие
                              права), groups.php — «Группы», group.php — «Группа»,
-                             maintenance.php — «Техобслуживание» (дальше: params.php)
+                             maintenance.php — «Техобслуживание», params.php — «Параметры»
       errors/                отказ 403, «не найдено» 404, ошибка 500
       gateway/               шлюз разработки: form.php, denied.php, not-configured.php
       (дальше) corrections/  history/
@@ -96,7 +97,9 @@
                              GroupAdminChecks («Группы»), GroupNormChecks («Группа»: правило
                              нормы без базы, разметка, запись нормы), MaintenanceChecks
                              («Техобслуживание»: разметка обеих сторон переключателя, запись
-                             и возврат состояния),
+                             и возврат состояния), ParamsChecks («Параметры»: разбор значений
+                             и решение о записи без базы, разметка трёх групп, набор полей формы
+                             против набора настроек в коде, запись и возврат умолчания),
                              SqlLogChecks (подвал: выключатели, счёт, разметка, соединение)
       Support/               CheckRunner — прогон без зависимостей
       run.php                консольный прогон (CLI PHP по SSH)

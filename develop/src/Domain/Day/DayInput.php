@@ -21,8 +21,9 @@ use InvalidArgumentException;
  *   - часы — целое от 0 до 24 включительно. Двадцать четыре часа — это ровно сутки, и это
  *     определение суток, а не настройка (§16, §13 п. 28): настройкой было бы «сколько часов
  *     в сутках», а такого вопроса у заказчика нет;
- *   - минуты — от 0 до 55 шагом 5. Шаг пока зашит (в v2 тоже был зашит), в списке настроек
- *     он записан как будущая настройка «Шаг минут при вводе» (§16);
+ *   - минуты — от 0 до 59 шагом из настройки «Шаг минут при вводе» (§16). Сам шаг сюда приходит
+ *     аргументом, а не читается из настроек: класс остаётся правилом о вводе, а не местом, где
+ *     спрашивают базу, — и потому его можно проверить на любом шаге;
  *   - при 24 часах минут быть не может: «24 ч 30 мин» — это не время, а ошибка. Форма держит
  *     это оформлением (поле минут блокируется и обнуляется), сохранение — этой же проверкой.
  *
@@ -36,9 +37,6 @@ use InvalidArgumentException;
  */
 final class DayInput
 {
-    /** Шаг минут в списке формы и в проверке (записка, §4; §16 — будущая настройка). */
-    public const MINUTES_STEP = 5;
-
     /** Больше суток в дне не бывает: 24 часа — это ровно сутки, а не настройка (§16). */
     public const MAX_HOURS = 24;
 
@@ -53,13 +51,15 @@ final class DayInput
     }
 
     /**
-     * Все минуты, которые можно выбрать в форме: 0, 5, 10 … 55.
+     * Все минуты, которые можно выбрать в форме: 0, 5, 10 … 55 — шагом из настройки.
      *
      * @return list<int>
      */
-    public static function minutes(): array
+    public static function minutes(int $minutesStep): array
     {
-        return range(0, 60 - self::MINUTES_STEP, self::MINUTES_STEP);
+        self::assertStep($minutesStep);
+
+        return range(0, 60 - $minutesStep, $minutesStep);
     }
 
     /**
@@ -67,9 +67,9 @@ final class DayInput
      *
      * @return list<int>
      */
-    public static function minutesFor(int $hours): array
+    public static function minutesFor(int $hours, int $minutesStep): array
     {
-        return $hours === self::MAX_HOURS ? [0] : self::minutes();
+        return $hours === self::MAX_HOURS ? [0] : self::minutes($minutesStep);
     }
 
     public static function isValidHours(int $hours): bool
@@ -80,24 +80,26 @@ final class DayInput
     /**
      * Минуты по правилу: кратны шагу, меньше часа, и при полных сутках — только ноль.
      */
-    public static function isValidMinutes(int $minutes, int $hours): bool
+    public static function isValidMinutes(int $minutes, int $hours, int $minutesStep): bool
     {
+        self::assertStep($minutesStep);
+
         if ($hours === self::MAX_HOURS) {
             return $minutes === 0;
         }
 
-        return $minutes >= 0 && $minutes < 60 && $minutes % self::MINUTES_STEP === 0;
+        return $minutes >= 0 && $minutes < 60 && $minutes % $minutesStep === 0;
     }
 
     /**
      * Время строки в минутах — то, что лежит в колонке `Занятость.Время`.
      */
-    public static function time(int $hours, int $minutes): int
+    public static function time(int $hours, int $minutes, int $minutesStep): int
     {
-        if (!self::isValidHours($hours) || !self::isValidMinutes($minutes, $hours)) {
+        if (!self::isValidHours($hours) || !self::isValidMinutes($minutes, $hours, $minutesStep)) {
             throw new InvalidArgumentException(
                 'Время дня задаётся часами 0..' . self::MAX_HOURS . ' и минутами шагом '
-                . self::MINUTES_STEP . ': получено ' . $hours . ' ч ' . $minutes . ' мин'
+                . $minutesStep . ': получено ' . $hours . ' ч ' . $minutes . ' мин'
             );
         }
 
@@ -128,6 +130,20 @@ final class DayInput
     {
         if ($time < 0) {
             throw new InvalidArgumentException('Время строки — неотрицательное число минут: получено ' . $time);
+        }
+    }
+
+    /**
+     * Шаг минут — из настройки, и потому проверяется здесь, а не берётся на слово: списка минут
+     * из неположительного шага не выйдет вовсе, а остаток от деления на ноль — не ответ «нет»,
+     * а беда. Значение не по правилу — ошибка вызова, а не данные заказчика.
+     */
+    private static function assertStep(int $minutesStep): void
+    {
+        if ($minutesStep < 1 || 60 % $minutesStep !== 0) {
+            throw new InvalidArgumentException(
+                'Шаг минут — целое число от 1 до 60, делящее час без остатка: получено ' . $minutesStep
+            );
         }
     }
 }

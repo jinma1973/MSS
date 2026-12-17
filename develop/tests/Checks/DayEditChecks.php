@@ -48,6 +48,16 @@ final class DayEditChecks
     /** Минуты, которые форма предлагает по шагу 5. */
     private const MINUTES = [0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55];
 
+    /**
+     * Шаг минут — из настройки input.minute_step (§16), здесь он задан числом: проверка чистая.
+     */
+    private const MINUTE_STEP = 5;
+
+    /**
+     * Длина окна правки — из настройки input.edit_window_days (§16): сегодня и четыре предыдущих.
+     */
+    private const EDIT_WINDOW_DAYS = 5;
+
     /** Защитная отметка формы — в проверках она подставлена, а не взята из сессии. */
     private const CSRF = 'отметка-из-сессии';
 
@@ -83,16 +93,36 @@ final class DayEditChecks
     {
         $runner->group('Форма правки: окно правки');
 
-        $runner->assertSame(false, EditWindow::expired('2026-12-10', self::TODAY), 'сегодня — в окне');
-        $runner->assertSame(false, EditWindow::expired('2026-12-06', self::TODAY), 'четыре дня назад — в окне');
-        $runner->assertSame(true, EditWindow::expired('2026-12-05', self::TODAY), 'пять дней назад — прошёл');
-        $runner->assertSame('2026-12-06', EditWindow::firstEditable(self::TODAY), 'первый день окна');
+        $runner->assertSame(
+            false,
+            EditWindow::expired('2026-12-10', self::TODAY, self::EDIT_WINDOW_DAYS),
+            'сегодня — в окне'
+        );
+        $runner->assertSame(
+            false,
+            EditWindow::expired('2026-12-06', self::TODAY, self::EDIT_WINDOW_DAYS),
+            'четыре дня назад — в окне'
+        );
+        $runner->assertSame(
+            true,
+            EditWindow::expired('2026-12-05', self::TODAY, self::EDIT_WINDOW_DAYS),
+            'пять дней назад — прошёл'
+        );
+        $runner->assertSame(
+            '2026-12-06',
+            EditWindow::firstEditable(self::TODAY, self::EDIT_WINDOW_DAYS),
+            'первый день окна'
+        );
         $runner->assertSame(
             self::EXPIRED_WORDS,
-            EditWindow::warning('2026-12-05', self::TODAY),
+            EditWindow::warning('2026-12-05', self::TODAY, self::EDIT_WINDOW_DAYS),
             'слово о дне вне окна'
         );
-        $runner->assertSame(null, EditWindow::warning('2026-12-10', self::TODAY), 'день в окне — слова нет');
+        $runner->assertSame(
+            null,
+            EditWindow::warning('2026-12-10', self::TODAY, self::EDIT_WINDOW_DAYS),
+            'день в окне — слова нет'
+        );
     }
 
     private static function input(CheckRunner $runner): void
@@ -100,21 +130,41 @@ final class DayEditChecks
         $runner->group('Форма правки: ввод времени');
 
         $runner->assertSame(range(0, 24), DayInput::hours(), 'часы 0..24');
-        $runner->assertSame(self::MINUTES, DayInput::minutes(), 'минуты шагом 5');
-        $runner->assertSame([0], DayInput::minutesFor(24), 'при 24 часах — только ноль');
-        $runner->assertSame(self::MINUTES, DayInput::minutesFor(0), 'при 0 часов — все минуты');
-        $runner->assertSame(1345, DayInput::time(22, 25), '22 ч 25 мин — 1345 минут');
-        $runner->assertSame(1440, DayInput::time(24, 0), '24 ч — 1440 минут');
+        $runner->assertSame(
+            self::MINUTES,
+            DayInput::minutes(self::MINUTE_STEP),
+            'минуты шагом 5'
+        );
+        $runner->assertSame(
+            [0],
+            DayInput::minutesFor(24, self::MINUTE_STEP),
+            'при 24 часах — только ноль'
+        );
+        $runner->assertSame(
+            self::MINUTES,
+            DayInput::minutesFor(0, self::MINUTE_STEP),
+            'при 0 часов — все минуты'
+        );
+        $runner->assertSame(
+            1345,
+            DayInput::time(22, 25, self::MINUTE_STEP),
+            '22 ч 25 мин — 1345 минут'
+        );
+        $runner->assertSame(
+            1440,
+            DayInput::time(24, 0, self::MINUTE_STEP),
+            '24 ч — 1440 минут'
+        );
         $runner->assertSame(22, DayInput::hoursOf(1345), 'часы из минут');
         $runner->assertSame(25, DayInput::minutesOf(1345), 'минуты из минут');
         $runner->assertThrows(
             InvalidArgumentException::class,
-            static fn () => DayInput::time(24, 30),
+            static fn () => DayInput::time(24, 30, self::MINUTE_STEP),
             '24 ч 30 мин — ошибка'
         );
         $runner->assertThrows(
             InvalidArgumentException::class,
-            static fn () => DayInput::time(0, 7),
+            static fn () => DayInput::time(0, 7, self::MINUTE_STEP),
             'минуты не шагом 5 — ошибка'
         );
     }
@@ -140,7 +190,9 @@ final class DayEditChecks
             ['НормаОплаты' => 1000.0, 'Комментарий' => 'тест'],
             $rows,
             [],
-            $statuses
+            $statuses,
+            self::MINUTE_STEP,
+            self::EDIT_WINDOW_DAYS
         );
         $form = self::rows($data);
 
@@ -164,7 +216,17 @@ final class DayEditChecks
             ['Фамилия' => 'Иванов', 'Имя' => 'Иван', 'Статус' => 'ОК', 'Учёт' => 1],
             ['Фамилия' => 'Петров', 'Имя' => 'Пётр', 'Статус' => 'В отпуске', 'Учёт' => 0],
         ];
-        $empty = DayController::editData($group, '2026-12-09', self::TODAY, null, [], $musicians, $statuses);
+        $empty = DayController::editData(
+            $group,
+            '2026-12-09',
+            self::TODAY,
+            null,
+            [],
+            $musicians,
+            $statuses,
+            self::MINUTE_STEP,
+            self::EDIT_WINDOW_DAYS
+        );
         $emptyForm = self::rows($empty);
 
         $runner->assertSame(1, count($emptyForm), 'пустой день — только считаемые в среднем');
@@ -176,7 +238,17 @@ final class DayEditChecks
         $runner->assertSame('', $empty['comment'], 'комментария нет — поле пустое');
 
         // День вне окна: форма работает всё равно, но над ней стоит слово.
-        $expired = DayController::editData($group, '2026-12-01', self::TODAY, null, [], $musicians, $statuses);
+        $expired = DayController::editData(
+            $group,
+            '2026-12-01',
+            self::TODAY,
+            null,
+            [],
+            $musicians,
+            $statuses,
+            self::MINUTE_STEP,
+            self::EDIT_WINDOW_DAYS
+        );
         $runner->assertSame(self::EXPIRED_WORDS, $expired['warning'], 'день вне окна — слово над формой');
     }
 
@@ -357,7 +429,9 @@ final class DayEditChecks
             $days->dayRow($instrument, $date),
             $rows,
             $musicians->all($instrument),
-            $musicians->statuses()
+            $musicians->statuses(),
+            self::MINUTE_STEP,
+            self::EDIT_WINDOW_DAYS
         );
         $form = self::rows($data);
 

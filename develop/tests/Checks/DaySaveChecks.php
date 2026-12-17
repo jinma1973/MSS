@@ -40,6 +40,11 @@ final class DaySaveChecks
     /** Сколько знаков помещается в колонку комментария — число сказано здесь заново. */
     private const COMMENT_LIMIT = 300;
 
+    /**
+     * Шаг минут — из настройки input.minute_step (§16), здесь он задан числом: проверка чистая.
+     */
+    private const MINUTE_STEP = 5;
+
     /** Статусы группы для выдуманных случаев: четыре слова из «Статусы», кроме «На гастролях». */
     private const STATUSES = ['ОК', 'На больничном', 'В отпуске'];
 
@@ -169,7 +174,13 @@ final class DaySaveChecks
         foreach (self::row('Петров', 'Пётр') as $field => $value) {
             $post['r2_' . $field] = $value;
         }
-        $draft = DaySave::read($post, self::STATUSES, self::MUSICIANS, self::COMMENT_LIMIT);
+        $draft = DaySave::read(
+            $post,
+            self::STATUSES,
+            self::MUSICIANS,
+            self::COMMENT_LIMIT,
+            self::MINUTE_STEP
+        );
         $runner->assertSame(
             ['Строки формы идут не подряд: страница устарела, обновите её.'],
             $draft->errors(),
@@ -187,7 +198,13 @@ final class DaySaveChecks
 
         $post = self::post([self::row()]);
         unset($post['r0_Минуты']);
-        $draft = DaySave::read($post, self::STATUSES, self::MUSICIANS, self::COMMENT_LIMIT);
+        $draft = DaySave::read(
+            $post,
+            self::STATUSES,
+            self::MUSICIANS,
+            self::COMMENT_LIMIT,
+            self::MINUTE_STEP
+        );
         $errors = $draft->errors();
         $runner->assertTrue(
             in_array('Строка формы r0: не хватает полей — Минуты.', $errors, true),
@@ -484,7 +501,13 @@ final class DaySaveChecks
         /** @var list<string> $words */
         $words = $statuses ?? self::STATUSES;
 
-        return DaySave::read(self::post($rows, $norm, $comment), $words, $people, $limit);
+        return DaySave::read(
+            self::post($rows, $norm, $comment),
+            $words,
+            $people,
+            $limit,
+            self::MINUTE_STEP
+        );
     }
 
     /**

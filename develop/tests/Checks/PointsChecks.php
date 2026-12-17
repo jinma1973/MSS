@@ -24,6 +24,14 @@ use Throwable;
  */
 final class PointsChecks
 {
+    /**
+     * Знаки после запятой у баллов на экране — умолчание настройки display.precision (§16).
+     *
+     * Число записано здесь значением, а не прочитано из настроек: проверка повторяет правило
+     * показа своим счётом, а формуле оно уходит тем самым числом, которое настройка даёт экрану.
+     */
+    private const DISPLAY_PRECISION = 3;
+
     public static function run(CheckRunner $runner, ?PDO $pdo): void
     {
         $runner->group('Формула: неоплаченное время');
@@ -359,18 +367,20 @@ final class PointsChecks
      * на этом сервере оно «к чётному», и ровно 1,0625 даёт 1,062 — тогда как PHP (round, как в v2)
      * даёт 1,063, то самое число, которое заказчик видел в старой системе. Поэтому запрос баллы
      * не округляет: округление живёт в PointsFormula::roundForDisplay, и оно одно на все экраны.
+     * Знаков у него столько, сколько показывает экран, — умолчание настройки display.precision
+     * (§16): проверка передаёт его сама, потому что настроек не читает.
      */
     private static function pointsRounding(CheckRunner $runner, PDO $pdo): void
     {
         $runner->assertEqualsWithDelta(
             1.063,
-            PointsFormula::roundForDisplay(1.0625),
+            PointsFormula::roundForDisplay(1.0625, self::DISPLAY_PRECISION),
             1e-9,
             'ровно половина третьего знака округляется от нуля: 1,0625 → 1,063, как в v2'
         );
         $runner->assertEqualsWithDelta(
             -0.313,
-            PointsFormula::roundForDisplay(-0.3125),
+            PointsFormula::roundForDisplay(-0.3125, self::DISPLAY_PRECISION),
             1e-9,
             'то же для отрицательных: −0,3125 → −0,313'
         );
@@ -430,7 +440,7 @@ final class PointsChecks
             'запрос баллы не округляет: −0,01333…, а не −0,013 (округлённое разошлось бы на 3·10⁻⁴)'
         );
         $runner->assertTrue(
-            abs($actual - PointsFormula::roundForDisplay($actual)) > 1e-6,
+            abs($actual - PointsFormula::roundForDisplay($actual, self::DISPLAY_PRECISION)) > 1e-6,
             'запрос отдаёт баллы как есть: до трёх знаков их округляет показ'
         );
     }

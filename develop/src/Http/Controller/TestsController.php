@@ -19,6 +19,7 @@ use App\Tests\Checks\GroupNormChecks;
 use App\Tests\Checks\HealthChecks;
 use App\Tests\Checks\MaintenanceChecks;
 use App\Tests\Checks\MetaChecks;
+use App\Tests\Checks\ParamsChecks;
 use App\Tests\Checks\PeriodChecks;
 use App\Tests\Checks\PointsChecks;
 use App\Tests\Checks\SettingsChecks;
@@ -86,8 +87,8 @@ final class TestsController
         StatsChecks::run($runner, $pdo);
         SettingsChecks::run($runner, $pdo, $this->config);
         DayScreenChecks::run($runner, $pdo, $this->config);
-        // Форма правки — после экрана дня: она читает те же строки, но с сырой оплатой, и проверяется
-        // тем же слоем, которым её открывает страница правки.
+        // Форма правки — после экрана дня: она читает те же строки, но с сырой оплатой,
+        // и проверяется тем же слоем, которым её открывает страница правки.
         DayEditChecks::run($runner, $pdo);
         // Запись дня — после формы правки: она проверяет то самое, что форма присылает, и пишет
         // день по-настоящему — в копию базы, за 1899 год, убирая за собой в любом случае. Идёт
@@ -116,6 +117,11 @@ final class TestsController
         // закрыта и входу, и каждой странице. Случай возвращает переключатель в `finally`, поэтому
         // соседям по прогону он достаётся таким, каким был, — но читать его до этой уборки нельзя.
         MaintenanceChecks::run($runner, $pdo);
+        // Экран «Параметры» — после техобслуживания и перед счётчиком запросов: он меняет
+        // настройки, от которых зависят другие страницы (шаг минут, знаки, сдвиг дня),
+        // и потому идёт последним из тех, кто на эти настройки смотрит. Свои строки он
+        // возвращает в `finally`.
+        ParamsChecks::run($runner, $pdo, $this->config);
         // Счётчик запросов — последним: он проверяет и каркас, и само соединение, то есть то,
         // на чём стоят все предыдущие проверки.
         SqlLogChecks::run($runner, $pdo, $db);

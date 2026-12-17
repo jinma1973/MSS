@@ -63,6 +63,17 @@ final class SumScreenChecks
     /** Сколько расхождений показывать в списочных случаях: остальное только портит отчёт. */
     private const SHOWN_PROBLEMS = 5;
 
+    /**
+     * Знаки после запятой у баллов и запись даты в строке периода — умолчания настроек
+     * display.precision и calendar.date_format (§16).
+     *
+     * Значения записаны здесь, а не прочитаны из настроек: правила показа проверка повторяет
+     * своим счётом (pointsText, dateNumeric), а экрану то же самое уходит аргументами вызова
+     * SumController::screenData — как оно уходит и на самой странице.
+     */
+    private const DISPLAY_PRECISION = 3;
+    private const DATE_FORMAT = 'дд.мм.гггг';
+
     /** Начало имени выдуманной группы: по нему же она потом и убирается. */
     private const MARK = 'Автопроверка';
 
@@ -885,7 +896,11 @@ final class SumScreenChecks
             $days,
             self::ADDRESS,
             $from,
-            $to
+            $to,
+            // §16: знаки у баллов и запись даты экран читает из настроек — сюда они приходят
+            // значениями, потому что настроек проверка не читает.
+            self::DISPLAY_PRECISION,
+            self::DATE_FORMAT
         );
     }
 
@@ -915,7 +930,10 @@ final class SumScreenChecks
             $days,
             '/sum/' . rawurlencode($group['Instrument']),
             $from,
-            $to
+            $to,
+            // §16: то же, что на странице, — знаки у баллов и запись даты из настроек.
+            self::DISPLAY_PRECISION,
+            self::DATE_FORMAT
         );
     }
 
@@ -1129,10 +1147,10 @@ final class SumScreenChecks
             + $radiusX + $stroke / 2;
     }
 
-    /** Баллы на экране — три знака и запятая (§6, §16). */
+    /** Баллы на экране — три знака (умолчание настройки display.precision, §16) и запятая. */
     private static function pointsText(float $points): string
     {
-        return number_format($points, 3, ',', '');
+        return number_format($points, self::DISPLAY_PRECISION, ',', '');
     }
 
     /** Часы числом — два знака и запятая, как Format::hours (§6). */
@@ -1153,7 +1171,13 @@ final class SumScreenChecks
         return number_format($value, 2, '.', '');
     }
 
-    /** Дата в записи экрана — дд.мм.гггг, как CalendarNames::dateNumeric. */
+    /**
+     * Дата в записи экрана — дд.мм.гггг, как CalendarNames::dateNumeric.
+     *
+     * Запись собрана здесь, а не взята из CalendarNames: проверка повторяет правило показа своим
+     * счётом, чтобы совпадение с экраном было доводом. Экрану та же запись уходит словом настройки
+     * calendar.date_format (§16) — оно в аргументах SumController::screenData (DATE_FORMAT).
+     */
     private static function dateNumeric(string $date): string
     {
         return implode('.', array_reverse(explode('-', $date)));
