@@ -157,7 +157,9 @@ final class GroupNormChecks
     {
         $runner->group('Экран «Группа»: разметка');
 
-        $address = url('/settings/group');
+        // Адрес в данных — путь без базового пути: базовый путь приписывает шаблон (`url($address)`),
+        // а ожидание складывается из него же. Иначе под шлюзом разработки путь удваивается.
+        $address = '/settings/group';
         $html = self::html(
             self::invented(self::NORM),
             $address,
@@ -171,7 +173,7 @@ final class GroupNormChecks
             'Заголовок называет группу'
         );
         $runner->assertTrue(
-            str_contains($html, '<form method="post" action="' . $address . '">'),
+            str_contains($html, '<form method="post" action="' . url($address) . '">'),
             'Форма отправляется на этот же адрес'
         );
         $runner->assertTrue(
@@ -429,7 +431,8 @@ final class GroupNormChecks
      * Разметка экрана, собранная настоящим видом из тех же данных, что отдаёт контроллер.
      *
      * Адрес подаётся снаружи, а не собирается видом: он приходит из адреса страницы вместе
-     * с группой (решение 83), и проверка берёт его тот же, каким его отдал бы контроллер.
+     * с группой (решение 83), путём без базового пути, — тот же, какой отдал бы контроллер.
+     * Базовый путь приписывает шаблон, и в ожидании он тоже один (решение 46).
      *
      * @param array{Инструмент: string, Instrument: string, Ирм: string, НормаОплаты: float|null} $group
      * @param list<string> $errors

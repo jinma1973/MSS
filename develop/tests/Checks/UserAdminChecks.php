@@ -115,7 +115,9 @@ final class UserAdminChecks
     {
         $runner->group('Экран «Музыканты»: разметка');
 
-        $address = url('/settings/users');
+        // Адрес в данных — путь без базового пути: базовый путь приписывает шаблон (`url($address)`)
+        // и ровно один раз. Ожидание складывается так же (решение 46).
+        $address = '/settings/users';
         $html = self::html(self::markupRows(), null, [], ['Фамилия' => 'Иванов', 'Имя' => 'Иван'], $address);
 
         $runner->assertTrue(
@@ -123,7 +125,7 @@ final class UserAdminChecks
             'Заголовок называет группу'
         );
         $runner->assertTrue(
-            str_contains($html, '<form method="post" action="' . $address . '">'),
+            str_contains($html, '<form method="post" action="' . url($address) . '">'),
             'Форма заведения человека отправляется на этот же адрес'
         );
         $runner->assertTrue(str_contains($html, 'name="add_surname"'), 'В форме заведения есть фамилия');
@@ -158,12 +160,12 @@ final class UserAdminChecks
         $card = $address . '/' . rawurlencode('Петров') . '/' . rawurlencode('Пётр');
 
         $runner->assertTrue(
-            str_contains($html, '<a href="' . $card . '">Изменить</a>'),
+            str_contains($html, '<a href="' . url($card) . '">Изменить</a>'),
             'Ссылка «Изменить» ведёт на карточку человека: адрес экрана и его ключ'
         );
         $runner->assertSame(2, substr_count($html, '>Изменить</a>'), 'И есть она у каждой строки: карточку правит всякий администратор группы');
         $runner->assertTrue(
-            !str_contains($html, $address . '/Петров'),
+            !str_contains($html, url($address) . '/Петров'),
             'Кириллица в адресе карточки закодирована, а не оставлена как есть (§13)'
         );
 
@@ -477,7 +479,8 @@ final class UserAdminChecks
      * Разметка экрана — ровно так, как её собирает сам контроллер.
      *
      * Адрес подаётся снаружи, а не собирается шаблоном: он приходит в разметку уже вместе с группой
-     * (решение 83), и проверка берёт его тот же, каким его отдал бы контроллер.
+     * (решение 83), и проверка берёт его тот же, каким его отдал бы контроллер, — путём без базового
+     * пути. Базовый путь приписывает шаблон, и ровно один раз: в ожидании он тоже один (решение 46).
      *
      * @param list<array{Фамилия: string, Имя: string, Отчество: string, Статус: string, Учёт: int,
      *                   Email: string, Телефон: string, Просмотр: int, Изменение: int,
@@ -705,7 +708,7 @@ final class UserAdminChecks
         $view = new View(dirname(__DIR__, 2) . '/views', 'layout.php', []);
         $html = $view->renderPartial('settings/users.php', SettingsUsersController::screenData(
             $group,
-            url('/settings/users'),
+            '/settings/users',
             $rows,
             null,
             [],
