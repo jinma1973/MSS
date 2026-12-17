@@ -6,7 +6,6 @@ namespace App\Tests\Checks;
 use App\Domain\Points\PointsFormula;
 use App\Infrastructure\Database\PointsSql;
 use App\Tests\Support\CheckRunner;
-use InvalidArgumentException;
 use PDO;
 use PDOStatement;
 use Throwable;
@@ -36,9 +35,6 @@ final class PointsChecks
     {
         $runner->group('Формула: неоплаченное время');
         self::unpaidMinutes($runner);
-
-        $runner->group('Формула: ввод времени');
-        self::workTime($runner);
 
         $runner->group('Формула: день целиком');
         self::day($runner);
@@ -94,32 +90,6 @@ final class PointsChecks
                 $name . ' — ' . $case['why']
             );
         }
-    }
-
-    private static function workTime(CheckRunner $runner): void
-    {
-        $runner->assertSame(450, PointsFormula::workedMinutes(7, 30), '7 ч 30 мин — 450 минут');
-        $runner->assertSame(1440, PointsFormula::workedMinutes(24, 0), '24 ч — 1440 минут');
-        $runner->assertSame(0, PointsFormula::workedMinutes(0, 0), '0 ч 0 мин — 0 минут');
-
-        $runner->assertThrows(
-            InvalidArgumentException::class,
-            static fn () => PointsFormula::workedMinutes(24, 5),
-            '24 ч 5 мин отвергается: сутки кончаются полночью'
-        );
-        $runner->assertThrows(
-            InvalidArgumentException::class,
-            static fn () => PointsFormula::workedMinutes(7, 33),
-            'минуты не по шагу настройки (5) отвергаются'
-        );
-        $runner->assertThrows(
-            InvalidArgumentException::class,
-            static fn () => PointsFormula::workedMinutes(-1, 0),
-            'отрицательные часы отвергаются'
-        );
-
-        $runner->assertTrue(PointsFormula::isValidWorkTime(7, 35), '7 ч 35 мин принимается');
-        $runner->assertTrue(!PointsFormula::isValidWorkTime(24, 5), '24 ч 5 мин не принимается');
     }
 
     private static function day(CheckRunner $runner): void

@@ -167,6 +167,22 @@ final class DayEditChecks
             static fn () => DayInput::time(0, 7, self::MINUTE_STEP),
             'минуты не шагом 5 — ошибка'
         );
+
+        // Проверка «принимается или нет» — то, чем читается присланное из формы: она отвечает
+        // словом «да» или «нет» и ничего не бросает, в отличие от перевода времени в минуты.
+        $runner->assertTrue(
+            DayInput::isValidMinutes(35, 7, self::MINUTE_STEP),
+            '7 ч 35 мин принимается'
+        );
+        $runner->assertTrue(
+            !DayInput::isValidMinutes(5, 24, self::MINUTE_STEP),
+            '24 ч 5 мин не принимается'
+        );
+        $runner->assertThrows(
+            InvalidArgumentException::class,
+            static fn () => DayInput::time(-1, 0, self::MINUTE_STEP),
+            'отрицательные часы — ошибка'
+        );
     }
 
     private static function form(CheckRunner $runner): void

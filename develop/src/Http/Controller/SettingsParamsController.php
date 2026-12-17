@@ -201,6 +201,15 @@ final class SettingsParamsController
             return;
         }
 
+        if ((string) ($_POST['action'] ?? '') !== 'save') {
+            // Имя кнопки читается, а не угадывается по адресу (§5): у формы названо то, что она
+            // делает. Незнакомое слово — это не нажатие «Сохранить», и разбирать его незачем:
+            // ни одно поле из такого запроса в форму не возвращается.
+            $this->screen([self::NO_ACTION], [], [], 400);
+
+            return;
+        }
+
         $typed = self::typed();
         $settings = new Settings($this->config);
 
