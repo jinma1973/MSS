@@ -72,6 +72,9 @@ final class SumScreenChecks
      * SumController::screenData — как оно уходит и на самой странице.
      */
     private const DISPLAY_PRECISION = 3;
+
+    /** Место знака у нуля: неразрывный пробел (решение 103) — так печатал v2. */
+    private const SIGN_PLACE = "\u{00A0}";
     private const DATE_FORMAT = 'дд.мм.гггг';
 
     /** Начало имени выдуманной группы: по нему же она потом и убирается. */
@@ -335,7 +338,7 @@ final class SumScreenChecks
         $runner->assertSame(
             [
                 ['Фамилия' => 'Иванов', 'Имя' => 'Пётр', 'Баллы' => '+12,500', 'Цвет' => 'c8f8c8', 'Нерабочий' => false],
-                ['Фамилия' => 'Петров', 'Имя' => 'Илья', 'Баллы' => '0,000', 'Цвет' => 'e0e0e0', 'Нерабочий' => false],
+                ['Фамилия' => 'Петров', 'Имя' => 'Илья', 'Баллы' => "\u{00A0}0,000", 'Цвет' => 'e0e0e0', 'Нерабочий' => false],
                 ['Фамилия' => 'Сидоров', 'Имя' => 'Анна', 'Баллы' => '-3,250', 'Цвет' => 'e6dada', 'Нерабочий' => true],
             ],
             self::tableRows($table),
@@ -1153,12 +1156,15 @@ final class SumScreenChecks
         $rounded = round($points, self::DISPLAY_PRECISION);
         $text = number_format($rounded, self::DISPLAY_PRECISION, ',', '');
 
-        // Знак стоит перед любым ненулевым баллом, у нуля знака нет (решение 101, ответ 3)
+        // Ненулевой балл печатается со знаком, а у нуля на месте знака — неразрывный пробел
+        // (решения 101 и 103): так писал v2 и так просил заказчик.
         if ($rounded === 0.0) {
-            return $text;
+            return self::SIGN_PLACE . $text;
         }
 
-        return $rounded > 0.0 ? '+' . $text : '-' . $text;
+        // Минус приписывать нечего: он уже в самой записи number_format, и второй дал бы
+        // «--3,250» — тот же урок, что и в Format::points (§12).
+        return $rounded > 0.0 ? '+' . $text : $text;
     }
 
     /** Часы числом — два знака и запятая, как Format::hours (§6). */

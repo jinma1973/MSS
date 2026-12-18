@@ -63,6 +63,9 @@ final class DayScreenChecks
      */
     private const PRECISION = 3;
 
+    /** Место знака у нуля: неразрывный пробел (решение 103) — так печатал v2. */
+    private const SIGN_PLACE = "\u{00A0}";
+
     /**
      * Предел цветовой шкалы таблицы дня — настройка statistics.color_limit_days (§16): в v2
      * таблица дня красилась шкалой 6 баллов, и здесь она задана числом, как и точность.
@@ -246,9 +249,10 @@ final class DayScreenChecks
         $runner->assertSame('', $table[2]['Время'], 'статус не «ОК»: времени нет');
         $runner->assertSame('0₽', $table[2]['Оплата'], 'статус не «ОК»: оплата нулём, как в v2 — 0₽');
         $runner->assertSame(
-            '0,000',
+            "\u{00A0}0,000",
             $table[2]['Баллы'],
-            'статус не «ОК»: баллы нулём, как в v2 — 0,000 (решение 101, ответ 5)'
+            'статус не «ОК»: баллы нулём, а на месте знака — неразрывный пробел, как в v2'
+            . ' (решения 101 и 103)'
         );
 
         $runner->assertSame(
@@ -1065,12 +1069,15 @@ final class DayScreenChecks
         $rounded = round($value, self::PRECISION);
         $text = number_format($rounded, self::PRECISION, ',', '');
 
-        // Знак стоит перед любым ненулевым баллом, у нуля знака нет (решение 101, ответ 3)
+        // Ненулевой балл печатается со знаком, а у нуля на месте знака — неразрывный пробел
+        // (решения 101 и 103): так писал v2 и так просил заказчик.
         if ($rounded === 0.0) {
-            return $text;
+            return self::SIGN_PLACE . $text;
         }
 
-        return $rounded > 0.0 ? '+' . $text : '-' . $text;
+        // Минус приписывать нечего: он уже в самой записи number_format, и второй дал бы
+        // «--3,250» — тот же урок, что и в Format::points (§12).
+        return $rounded > 0.0 ? '+' . $text : $text;
     }
 
     private static function payment(mixed $value): string
