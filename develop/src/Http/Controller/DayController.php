@@ -13,6 +13,7 @@ use App\Domain\Day\DayState;
 use App\Domain\Day\EditWindow;
 use App\Domain\Day\MonthGrid;
 use App\Domain\Points\PointsFormula;
+use App\Domain\Sum\PointsColor;
 use App\Infrastructure\Database\Connection;
 use App\Infrastructure\Database\DayRepository;
 use App\Infrastructure\Database\DayWriter;
@@ -117,6 +118,10 @@ final class DayController
             $settings->int('calendar.no_data_days'),
             $settings->int('calendar.week_first_day'),
             $settings->int('display.precision'),
+            // Предел цветовой шкалы таблицы дня — та же настройка, что у месяцев и лет, но со своим
+            // значением (6 баллов, §16): в v2 таблица дня красилась шкалой 6, и цвета в парах сверки
+            // (show_day_1, show_day_3) сходятся с ней знак в знак.
+            (float) $settings->int('statistics.color_limit_days'),
             // Ссылка на правку — дело права, а не показа: права спрашивает шлюз (AuthGate), и ответ
             // на вопрос «этому можно?» берётся у него же, а не у базы второй раз.
             $this->mayEdit()
@@ -348,6 +353,7 @@ final class DayController
         int $noDataDays,
         int $weekFirstDay,
         int $precision,
+        float $colorLimit,
         bool $canEdit = false
     ): array {
         $latin = (string) $group['Instrument'];
@@ -398,7 +404,9 @@ final class DayController
                 'КлассСсылки' => $stateClass === 'day_paid' ? '' : $stateClass,
                 'Подпись' => DayState::label($cellState),
                 'Выбран' => $selected,
-                'Ссылка' => self::dayUrl($latin, $cell['Дата']),
+                // У выбранного дня ссылки нет (решение 102: ссылка не ведёт на свою же страницу):
+                // пустой адрес шаблон печатает словами, без <a>.
+                'Ссылка' => $selected ? '' : self::dayUrl($latin, $cell['Дата']),
             ];
         }
 
@@ -419,6 +427,10 @@ final class DayController
             'shownMonth' => $shown,
             'title' => 'Работа группы ' . $group['Ирм'] . ' '
                 . CalendarNames::dateWeekdayPhrase($date) . ', ' . CalendarNames::dateText($date),
+            // Заголовок окна — без дня недели (решение 101, ответ 9): у v2 в <title> стояло «Работа
+            // группы альтов 20 ноября 2025 г.», а день недели называла только шапка страницы.
+            // Имя системы приставит каркас: экран называет себя, а не всю систему.
+            'docTitle' => 'Работа группы ' . $group['Ирм'] . ' ' . CalendarNames::dateText($date),
             'state' => $state,
             'stateWord' => DayState::screenLabel($state),
             'wordClass' => DayState::wordClass($state),
@@ -431,7 +443,7 @@ final class DayController
             'paid' => $paid,
             'comment' => (string) ($dayRow['Комментарий'] ?? ''),
             'editor' => self::editorLine($dayRow),
-            'rows' => self::tableRows($rows, $paid, $precision),
+            'rows' => self::tableRows($rows, $paid, $precision, $colorLimit),
             'calendar' => $calendar,
             'nav' => [
                 'Месяц' => CalendarNames::monthNominative((int) $first->format('n')),
@@ -533,6 +545,7 @@ final class DayController
             'date' => $date,
             'title' => 'Правка работы группы ' . $group['Ирм'] . ' '
                 . CalendarNames::dateWeekdayPhrase($date) . ', ' . CalendarNames::dateText($date),
+            'docTitle' => 'Правка работы группы ' . $group['Ирм'] . ' ' . CalendarNames::dateText($date),
             'dayUrl' => self::dayUrl($latin, $date),
             'warning' => EditWindow::warning($date, $today, $editWindowDays),
         ];
@@ -719,7 +732,12 @@ final class DayController
      *
      * @return list<array<string, string>>
      */
-    private static function tableRows(array $rows, bool $paid, int $precision): array
+    private static function tableRows(
+        array $rows,
+        bool $paid,
+        int $precision,
+        float $colorLimit
+    ): array
     {
         $table = [];
         $number = 0;
@@ -738,18 +756,30 @@ final class DayController
             // и курсив, «статус не ОК» — фон состояния (main.css, правила перенесены из v2).
             $class = trim(($accounting === 0 ? 'ignore' : '') . ' ' . ($worked ? '' : 'ill'));
 
+            // Фон строки — по баллам, шкалой дня (6 баллов, §16). Так красил строки v2: цвет считался
+            // из баллов, а не из напечатанного числа, и стоял inline-стилем на <tr> — крашеных
+            // классов в CSS нет. Цвет считается и для строки, которая баллов не печатает: в v2
+            // он тоже стоял у всех (у «не учитывается» его перебивает фон класса .ignore).
+            $color = PointsColor::of((float) ($row['Баллы'] ?? 0.0), $colorLimit);
+
             $table[] = [
                 'Номер' => $counted ? (string) $number : '',
                 'Фамилия' => (string) ($row['Фамилия'] ?? ''),
                 'Имя' => (string) ($row['Имя'] ?? ''),
                 'Статус' => $status,
                 'Время' => $worked ? Format::minutes((int) ($row['Время'] ?? 0)) : '',
-                'Оплата' => $paid && $worked ? Format::payment($row['Оплата'] ?? null) : '',
+                // На оплаченном дне столбец «Оплата» заполнен у каждой строки: у нерабочего дня
+                // (больничный, прогул) там нуль, а не пустое место — так печатал v2, и это видно
+                // в паре show_day_1 (строка «На больничном» → «0₽»).
+                'Оплата' => $paid
+                    ? Format::payment($worked ? ($row['Оплата'] ?? null) : 0.0)
+                    : '',
                 'Неоплаченное' => $paid && $worked
                     ? Format::minutes((int) ($row['НеоплаченноеВремя'] ?? 0))
                     : '',
                 'Баллы' => self::points($row, $accounting, $worked, $precision),
                 'Класс' => $class,
+                'Фон' => $color,
             ];
         }
 
@@ -765,7 +795,10 @@ final class DayController
             return 'НЕ УЧИТЫВАЕТСЯ';
         }
 
-        return $worked ? Format::points((float) ($row['Баллы'] ?? 0.0), $precision) : '';
+        // Строка со статусом не «ОК» печатает нуль, а не пустое место: так было в v2 (пара
+        // show_day_1, строка «На больничном» → «0.000»), и клетка говорит, что баллов нет,
+        // а не что столбец не заполнен.
+        return Format::points($worked ? (float) ($row['Баллы'] ?? 0.0) : 0.0, $precision);
     }
 
     /**

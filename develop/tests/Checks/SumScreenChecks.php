@@ -334,7 +334,7 @@ final class SumScreenChecks
         $runner->assertSame(false, $table['empty'], 'в группе есть считаемые музыканты — не «Нет данных»');
         $runner->assertSame(
             [
-                ['Фамилия' => 'Иванов', 'Имя' => 'Пётр', 'Баллы' => '12,500', 'Цвет' => 'c8f8c8', 'Нерабочий' => false],
+                ['Фамилия' => 'Иванов', 'Имя' => 'Пётр', 'Баллы' => '+12,500', 'Цвет' => 'c8f8c8', 'Нерабочий' => false],
                 ['Фамилия' => 'Петров', 'Имя' => 'Илья', 'Баллы' => '0,000', 'Цвет' => 'e0e0e0', 'Нерабочий' => false],
                 ['Фамилия' => 'Сидоров', 'Имя' => 'Анна', 'Баллы' => '-3,250', 'Цвет' => 'e6dada', 'Нерабочий' => true],
             ],
@@ -488,7 +488,7 @@ final class SumScreenChecks
             'баллы: шапка из трёх столбцов — слова v2'
         );
         $runner->assertTrue(
-            str_contains($table, '<tr style="background-color: #c8f8c8"> <td>Иванов</td> <td>Пётр</td> <td class="points">12,500</td>'),
+            str_contains($table, '<tr style="background-color: #c8f8c8"> <td>Иванов</td> <td>Пётр</td> <td class="points">+12,500</td>'),
             'баллы: фон всей строки — по числу баллов, баллы — вправо моноширинным'
         );
         $runner->assertTrue(
@@ -551,7 +551,7 @@ final class SumScreenChecks
             'диаграмма: указатель — круг с обводкой в четыре пикселя'
         );
         $runner->assertTrue(
-            str_contains($svg, 'style="font-size: 21pt; font-weight: bold" fill="white" text-anchor="middle" textLength="46.50" lengthAdjust="spacingAndGlyphs">12,500</text>'),
+            str_contains($svg, 'style="font-size: 21pt; font-weight: bold" fill="white" text-anchor="middle" textLength="46.50" lengthAdjust="spacingAndGlyphs">+12,500</text>'),
             'диаграмма: баллы напечатаны в кружке — размер шрифта в разметке, а не в CSS'
         );
         $runner->assertTrue(
@@ -1150,7 +1150,15 @@ final class SumScreenChecks
     /** Баллы на экране — три знака (умолчание настройки display.precision, §16) и запятая. */
     private static function pointsText(float $points): string
     {
-        return number_format($points, self::DISPLAY_PRECISION, ',', '');
+        $rounded = round($points, self::DISPLAY_PRECISION);
+        $text = number_format($rounded, self::DISPLAY_PRECISION, ',', '');
+
+        // Знак стоит перед любым ненулевым баллом, у нуля знака нет (решение 101, ответ 3)
+        if ($rounded === 0.0) {
+            return $text;
+        }
+
+        return $rounded > 0.0 ? '+' . $text : '-' . $text;
     }
 
     /** Часы числом — два знака и запятая, как Format::hours (§6). */

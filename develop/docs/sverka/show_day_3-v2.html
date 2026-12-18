@@ -1,0 +1,125 @@
+<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01//EN"
+        "http://www.w3.org/TR/html4/strict.dtd">
+
+<html>
+	<head>
+		<meta http-equiv="content-type" content="text/html; charset=UTF-8">
+		<link href="main.css" rel="stylesheet" type="text/css">
+		<title>Система учёта занятости музыкантов - Работа группы альтов 3 октября 2023 г.</title>
+		<script type="text/javascript">
+			var load_time;
+			var countdown_SPAN_text;
+			var minutes_before_expiration = 30;
+			
+			function fast_logout() {
+				document.cookie = "UserHash=";
+				var main_DIV = document.getElementById("main");
+				main_DIV.setAttribute("style", "display: none");
+				var logout_P = document.createElement("P");
+				logout_P.appendChild(document.createTextNode("Выход из системы..."));
+				main_DIV.parentNode.appendChild(logout_P);
+				window.location.href = "./";
+			}
+			
+			function initialize() {
+				load_time = (new Date()).getTime();
+				var countdown_SPAN = document.getElementById("countdown");
+				countdown_SPAN_text = document.createTextNode("");
+				countdown_SPAN.appendChild(countdown_SPAN_text);
+				setTimeout(timer_task, 1500 - (new Date()).getMilliseconds());
+			}
+			
+			function timer_task() {
+				var remain = Math.floor((load_time + minutes_before_expiration * 60 * 1000 - (new Date()).getTime()) / 1000);
+				if(remain < 0) {
+					fast_logout();
+					return;
+				}
+				var minutes = Math.floor(remain / 60);
+				var seconds = remain % 60;
+				if(seconds < 10) seconds = "0" + seconds;
+				if(minutes < minutes_before_expiration - 1) countdown_SPAN_text.data = minutes + ":" + seconds;
+				setTimeout(timer_task, 1500 - (new Date()).getMilliseconds());
+			}
+		</script>		<script type="text/x-mathjax-config">
+			MathJax.Hub.Config({
+				tex2jax: {inlineMath: [['%%','%%']]},
+				displayAlign: "left",
+				jax: ["input/TeX","output/SVG"]
+			});
+		</script>
+		<script type="text/javascript" async
+		  src="https://cdn.mathjax.org/mathjax/latest/MathJax.js?config=TeX-AMS_SVG">
+		</script>
+	</head>
+	<body onload='initialize()'>
+	<div id="main">
+<div class='user'>Пользователь: Дмитрий Жемчужин (альт) <span style='float: right'><span id='countdown'></span> <a href='./' onclick='fast_logout()'>выход</a></span></div><hr>
+<div class='menu'><a href='show_sum.php?instrument=viola&amp;start=2023-10-02&amp;end=2026-12-18' class='menu_inactive'>Суммарные баллы</a> | <span class='menu_active'>Календарь работы</span> | <a href='instruments.php?instrument=viola' class='menu_inactive'>Настройки</a></div><hr>
+<table class='calendar'><tr><td colspan='7' class='navigation'><a href='show_day.php?instrument=viola&amp;date=2023-10-03&amp;cdate=2022-10'>&lt;&lt;</a>  2023  <a href='show_day.php?instrument=viola&amp;date=2023-10-03&amp;cdate=2024-10'>&gt;&gt;</a></td></tr>
+<tr><td colspan='7' class='navigation'><a href='show_day.php?instrument=viola&amp;date=2023-10-03&amp;cdate=2023-09'>&lt;&lt;</a> октябрь <a href='show_day.php?instrument=viola&amp;date=2023-10-03&amp;cdate=2023-11'>&gt;&gt;</a></td></tr>
+<tr><td>Пн</td><td>Вт</td><td>Ср</td><td>Чт</td><td>Пт</td><td>Сб</td><td>Вс</td></tr>
+<tr><td class='another_month' ><a class='out_of_range_date' href='show_day.php?instrument=viola&amp;date=2023-09-25'>25</a></td>
+<td class='another_month' ><a class='out_of_range_date' href='show_day.php?instrument=viola&amp;date=2023-09-26'>26</a></td>
+<td class='another_month' ><a class='out_of_range_date' href='show_day.php?instrument=viola&amp;date=2023-09-27'>27</a></td>
+<td class='another_month' ><a class='out_of_range_date' href='show_day.php?instrument=viola&amp;date=2023-09-28'>28</a></td>
+<td class='another_month' ><a class='out_of_range_date' href='show_day.php?instrument=viola&amp;date=2023-09-29'>29</a></td>
+<td class='another_month' ><a class='out_of_range_date' href='show_day.php?instrument=viola&amp;date=2023-09-30'>30</a></td>
+<td ><a class='out_of_range_date' href='show_day.php?instrument=viola&amp;date=2023-10-01'>01</a></td>
+</tr>
+<tr><td ><a title='Рабочий день' href='show_day.php?instrument=viola&amp;date=2023-10-02'>02</a></td>
+<td class='selected' >03</td><td ><a title='Рабочий день' href='show_day.php?instrument=viola&amp;date=2023-10-04'>04</a></td>
+<td ><a class='day_off' title='Выходной день' href='show_day.php?instrument=viola&amp;date=2023-10-05'>05</a></td>
+<td ><a title='Рабочий день' href='show_day.php?instrument=viola&amp;date=2023-10-06'>06</a></td>
+<td ><a title='Рабочий день' href='show_day.php?instrument=viola&amp;date=2023-10-07'>07</a></td>
+<td ><a title='Рабочий день' href='show_day.php?instrument=viola&amp;date=2023-10-08'>08</a></td>
+</tr>
+<tr><td ><a title='Рабочий день' href='show_day.php?instrument=viola&amp;date=2023-10-09'>09</a></td>
+<td ><a title='Рабочий день' href='show_day.php?instrument=viola&amp;date=2023-10-10'>10</a></td>
+<td ><a title='Рабочий день' href='show_day.php?instrument=viola&amp;date=2023-10-11'>11</a></td>
+<td ><a class='day_off' title='Выходной день' href='show_day.php?instrument=viola&amp;date=2023-10-12'>12</a></td>
+<td ><a title='Рабочий день' href='show_day.php?instrument=viola&amp;date=2023-10-13'>13</a></td>
+<td ><a title='Рабочий день' href='show_day.php?instrument=viola&amp;date=2023-10-14'>14</a></td>
+<td ><a title='Рабочий день' href='show_day.php?instrument=viola&amp;date=2023-10-15'>15</a></td>
+</tr>
+<tr><td ><a title='Рабочий день' href='show_day.php?instrument=viola&amp;date=2023-10-16'>16</a></td>
+<td ><a title='Рабочий день' href='show_day.php?instrument=viola&amp;date=2023-10-17'>17</a></td>
+<td ><a title='Рабочий день' href='show_day.php?instrument=viola&amp;date=2023-10-18'>18</a></td>
+<td ><a title='Рабочий день' href='show_day.php?instrument=viola&amp;date=2023-10-19'>19</a></td>
+<td ><a title='Рабочий день' href='show_day.php?instrument=viola&amp;date=2023-10-20'>20</a></td>
+<td ><a title='Рабочий день' href='show_day.php?instrument=viola&amp;date=2023-10-21'>21</a></td>
+<td ><a title='Рабочий день' href='show_day.php?instrument=viola&amp;date=2023-10-22'>22</a></td>
+</tr>
+<tr><td ><a title='Рабочий день' href='show_day.php?instrument=viola&amp;date=2023-10-23'>23</a></td>
+<td ><a class='day_off' title='Выходной день' href='show_day.php?instrument=viola&amp;date=2023-10-24'>24</a></td>
+<td ><a title='Рабочий день' href='show_day.php?instrument=viola&amp;date=2023-10-25'>25</a></td>
+<td ><a title='Рабочий день' href='show_day.php?instrument=viola&amp;date=2023-10-26'>26</a></td>
+<td ><a title='Рабочий день' href='show_day.php?instrument=viola&amp;date=2023-10-27'>27</a></td>
+<td ><a class='day_off' title='Выходной день' href='show_day.php?instrument=viola&amp;date=2023-10-28'>28</a></td>
+<td ><a title='Рабочий день' href='show_day.php?instrument=viola&amp;date=2023-10-29'>29</a></td>
+</tr>
+<tr><td ><a title='Рабочий день' href='show_day.php?instrument=viola&amp;date=2023-10-30'>30</a></td>
+<td ><a title='Рабочий день' href='show_day.php?instrument=viola&amp;date=2023-10-31'>31</a></td>
+<td class='another_month' ><a title='Рабочий день' href='show_day.php?instrument=viola&amp;date=2023-11-01'>01</a></td>
+<td class='another_month' ><a title='Рабочий день' href='show_day.php?instrument=viola&amp;date=2023-11-02'>02</a></td>
+<td class='another_month' ><a title='Рабочий день' href='show_day.php?instrument=viola&amp;date=2023-11-03'>03</a></td>
+<td class='another_month' ><a title='Рабочий день' href='show_day.php?instrument=viola&amp;date=2023-11-04'>04</a></td>
+<td class='another_month' ><a title='Рабочий день' href='show_day.php?instrument=viola&amp;date=2023-11-05'>05</a></td>
+</tr>
+<tr class='navigation'><td colspan='7'><a href='show_day.php?instrument=viola&amp;date=2023-10-02'>&lt;&lt;</a> 03 <a href='show_day.php?instrument=viola&amp;date=2023-10-04'>&gt;&gt;</a></td></tr></table>
+<p><span class='h'>Работа группы альтов во вторник, 3 октября 2023 г.</span> &mdash; <a href='edit_day.php?instrument=viola&amp;date=2023-10-03'>редактировать</a></p>
+<table class='musicians'>
+			<thead><tr><td>%%i%%</td>
+            <td>Фамилия</td>
+            <td>Имя</td>
+             <td>Статус</td>
+			<td>Время работы</td><td>Баллы за день</td></tr></thead><tbody><tr style='background-color: #dae6da'><td>1</td><td>Варлыгин</td><td>Серафим</td><td>ОК</td><td>6 часов </td><td class='points'>%%+1.200%%</td></tr>
+<tr style='background-color: #dae6da'><td>2</td><td>Жемчужин</td><td>Дмитрий</td><td>ОК</td><td>6 часов </td><td class='points'>%%+1.200%%</td></tr>
+<tr style='background-color: #dae6da'><td>3</td><td>Мушурьян</td><td>Симон</td><td>ОК</td><td>6 часов </td><td class='points'>%%+1.200%%</td></tr>
+<tr style='background-color: #dae6da'><td>4</td><td>Пайдак</td><td>Евгений</td><td>ОК</td><td>6 часов </td><td class='points'>%%+1.200%%</td></tr>
+<tr class='ignore'><td></td><td>Семёновых</td><td>Эллина</td><td>ОК</td><td>6 часов </td><td class='points'>НЕ УЧИТЫВАЕТСЯ</td></tr>
+<tr class='ignore'><td></td><td>Тимощенко</td><td>Виктория</td><td>ОК</td><td>6 часов </td><td class='points'>НЕ УЧИТЫВАЕТСЯ</td></tr>
+<tr style='background-color: #f8c8c8'><td>5</td><td>Юкова</td><td>Мария</td><td>ОК</td><td>0 часов </td><td class='points'>%%-4.800%%</td></tr>
+</tbody></table><p><span class='h'>Комментарий:</span><br>16:00 - 20:00 Наше любимое кино</p><p class='editorinfo'>Данные о количестве работы в этот день в базу данных внёс пользователь Дмитрий Жемчужин 2023-10-03 23:39:11</p><hr><p class='copyright'>Система учёта занятости музыкантов<br>Разработка и программирование: Дмитрий Жемчужин<br>v 2.1</p>	</div>
+	</body>
+</html>

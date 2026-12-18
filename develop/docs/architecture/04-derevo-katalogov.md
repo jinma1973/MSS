@@ -45,7 +45,7 @@
                              MusicianRepository — музыканты группы и статусы;
                              UserRepository — строка входа: пароль, ключ поиска, права, журнал
       Support/View/          View.php, helpers.php (e(), url(), asset()), Format.php (числа на экране:
-                             минуты, баллы, рубли, часы, миллисекунды подвала)
+                             минуты, баллы со знаком, рубли, часы, миллисекунды подвала)
       Support/Date/          DateText — "это дата?" одним правилом для периода и для дня
       Support/Router/        Router.php, RouteMatch.php
       Support/Config/        Config.php — значения из файлов; Settings.php — настройки-правила:

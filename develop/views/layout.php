@@ -5,7 +5,13 @@
  * @var string $content
  * @var string $appName
  * @var int $sessionIdle
- * @var string|null $title
+ * @var string|null $title заголовок страницы, как его называет сам экран (шапка, а не окно)
+ * @var string|null $docTitle название этого экрана в заголовке окна, без дня недели и без ссылок;
+ *     каркас ставит перед ним имя системы: «Система учёта занятости музыкантов - Работа группы …».
+ *     Пусто там, где экрану называть себя нечем, — тогда в окне остаётся имя системы
+ * @var string $currentPath путь этой страницы из запроса (без строки запроса): по нему меню
+ *     понимает, что пункт ведёт на неё саму, и печатает такой пункт словами, без ссылки
+ *     (решение 102)
  * @var \App\Domain\Auth\User|null $user вошедший, каким его нашёл шлюз: точка входа кладёт его
  *     в общие значения вида, и каркас печатает по нему строку о вошедшем. Пусто там, где право
  *     не спрашивали, — на главной и на форме входа: тогда строки нет вовсе
@@ -28,7 +34,15 @@ use App\Support\View\Format;
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title><?= e($title ?? $appName) ?></title>
+<?php
+// Заголовок окна: «Система учёта занятости музыкантов - Работа группы альтов 20 ноября 2025 г.» —
+// так называла себя страница в v2: имя системы, дефис, название экрана. Экран называет себя сам
+// ($docTitle), а без названия остаётся одно имя системы — экрану, которому называть себя нечем,
+// придумывать название незачем.
+$docTitle = is_string($docTitle ?? null) ? $docTitle : '';
+$screenTitle = $docTitle !== '' ? $docTitle : (is_string($title ?? null) ? $title : '');
+?>
+<title><?= e($screenTitle === '' ? $appName : $appName . ' - ' . $screenTitle) ?></title>
 <link rel="stylesheet" href="<?= e(asset('main.css')) ?>">
 </head>
 <body data-session-idle="<?= (int) $sessionIdle ?>">
@@ -44,11 +58,15 @@ use App\Support\View\Format;
 // показывает #session-warning.
 // Без счётчика (JavaScript выключен) остаётся серверное правило: срок простоя кончился — страница
 // просит войти, потому что личность в сессии живёт ровно этот срок.
+//
+// Пробел перед «(группа)» стоит в разметке, а не берётся из перевода строки: после ?> перевод
+// строки съедается, и без него выходило «Жемчужин(альт)» — замечание заказчика по паре show_day.
+// Черта под строкой — из v2: там строка о вошедшем заканчивалась <hr>.
 ?>
-<div class="user">Пользователь: <?= e($user->name() . ' ' . $user->surname()) ?>
-(<?= e($user->group()) ?>)
+<div class="user">Пользователь: <?= e($user->name() . ' ' . $user->surname()) ?> (<?= e($user->group()) ?>)
 <span class="session">до конца сессии <span id="session-timer">&mdash;</span>
 <a href="<?= e(url('/logout')) ?>">выход</a></span></div>
+<hr>
 <?php
 // Меню (§16, решение 87). Оно **липкое**: каждый пункт несёт в адрес ту самую группу, о которой
 // эта страница, и спрашивает право на неё же. Поэтому меню не уводит из группы — администратор
@@ -81,28 +99,62 @@ $calendarUrl = is_string($calendarUrl ?? null) ? $calendarUrl : '';
 $inGroup = $pageLatin === '' ? '' : '/' . rawurlencode($pageLatin);
 $ownGroup = $pageGroup === $user->group();
 ?>
-<p class="menu">
-<a href="<?= e(url('/')) ?>">Суммарные баллы</a>
-<?php if ($user->covers(Rights::VIEW, $pageGroup)): ?>
-<?php if ($calendarUrl === ''): ?>
-· Календарь работы
-<?php else: ?>
-· <a href="<?= e(url($calendarUrl)) ?>">Календарь работы</a>
-<?php endif; ?>
-<?php endif; ?>
-<?php if ($user->covers(Rights::ADMIN, $pageGroup)): ?>
-· <a href="<?= e(url('/settings/users' . $inGroup)) ?>">Управление группой</a>
-· <a href="<?= e(url('/settings/group' . $inGroup)) ?>"><?= $ownGroup
-    ? 'Моя группа' : 'Группа «' . e($pageGroup) . '»' ?></a>
-<?php endif; ?>
-<?php if ($user->can(Rights::SERVICE)): ?>
-· <a href="<?= e(url('/settings/groups')) ?>">Группы</a>
-· <a href="<?= e(url('/settings/maintenance')) ?>">Техобслуживание</a>
-· <a href="<?= e(url('/settings/params')) ?>">Параметры</a>
-· <a href="<?= e(url('/_tests')) ?>">Проверки</a>
-· <a href="<?= e(url('/_health')) ?>">Диагностика</a>
-<?php endif; ?>
-</p>
+<?php
+// Пункт меню — ссылка или, если он ведёт на эту же страницу, просто слова: ссылка не ведёт на свою
+// же страницу (решение 102). Сравниваются пути — тот, что напечатает пункт, и тот, что пришёл
+// в запросе; строка запроса не в счёт: /day/viola/2026-12-08 и /day/viola/2026-12-08?month=2026-12 —
+// одна страница.
+//
+// Разделитель « | » и жирный текущий пункт — из v2 (class='menu', .menu_active): меню там было
+// строкой текста с разделителями, а текущий экран стоял в нём не ссылкой, а жирными словами.
+$currentPath = is_string($currentPath ?? null) ? $currentPath : '';
+$here = static function (string ...$addresses) use ($currentPath): bool {
+    $path = rtrim($currentPath, '/');
+
+    foreach ($addresses as $address) {
+        if (rtrim($address, '/') === $path) {
+            return true;
+        }
+    }
+
+    return false;
+};
+$item = static function (string $address, string $label, string ...$also) use ($here): string {
+    $url = url($address);
+
+    return $here($url, ...$also)
+        ? '<span class="menu_active">' . e($label) . '</span>'
+        : '<a href="' . e($url) . '">' . e($label) . '</a>';
+};
+
+$items = [
+    // «Суммарные баллы» — главная: она перенаправляет на сумму своей группы (§5), поэтому текущей
+    // она бывает и по адресу «/», и по адресу суммы.
+    $item('/', 'Суммарные баллы', $inGroup === '' ? url('/') : url('/sum' . $inGroup)),
+];
+
+if ($user->covers(Rights::VIEW, $pageGroup)) {
+    // Своего адреса у пункта может и не быть (группа не нашлась) — тогда он печатается словами
+    $items[] = $calendarUrl === '' ? e('Календарь работы') : $item($calendarUrl, 'Календарь работы');
+}
+
+if ($user->covers(Rights::ADMIN, $pageGroup)) {
+    $items[] = $item('/settings/users' . $inGroup, 'Управление группой');
+    $items[] = $item(
+        '/settings/group' . $inGroup,
+        $ownGroup ? 'Моя группа' : 'Группа «' . $pageGroup . '»'
+    );
+}
+
+if ($user->can(Rights::SERVICE)) {
+    $items[] = $item('/settings/groups', 'Группы');
+    $items[] = $item('/settings/maintenance', 'Техобслуживание');
+    $items[] = $item('/settings/params', 'Параметры');
+    $items[] = $item('/_tests', 'Проверки');
+    $items[] = $item('/_health', 'Диагностика');
+}
+?>
+<div class="menu"><?= implode(' | ', $items) ?></div>
 <hr>
 <p class="session_warning" id="session-warning" hidden>Сессия заканчивается: если вы что-то
 заполнили, сохраните это сейчас — после окончания срока страница попросит войти заново.</p>

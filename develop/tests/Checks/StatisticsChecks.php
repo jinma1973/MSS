@@ -376,7 +376,7 @@ final class StatisticsChecks
         );
 
         $last = self::screen(self::matrix(StatsRepository::LEVEL_YEARS, $years, self::people($years, 7.0), 2), self::DAY);
-        $runner->assertSame('7,000', self::rowsOf($last)[0]['blocks'][0]['correction'], 'корректировка печатается рядом с итогом');
+        $runner->assertSame('+7,000', self::rowsOf($last)[0]['blocks'][0]['correction'], 'корректировка печатается рядом с итогом');
         $runner->assertSame(
             self::pointsText(self::sampleSum(0, 0, 1)),
             self::rowsOf($last)[0]['total'],
@@ -616,11 +616,11 @@ final class StatisticsChecks
             'клетка работавшего покрашена по своим баллам'
         );
         $runner->assertTrue(
-            str_contains($html, '<td class="points" style="background-color: #e0e0e0">0,125</td>'),
+            str_contains($html, '<td class="points" style="background-color: #e0e0e0">+0,125</td>'),
             'малые баллы — у начала шкалы: серый цвет, а не белый'
         );
         $runner->assertTrue(
-            str_contains($html, '<td class="points_ill">0,250</td>'),
+            str_contains($html, '<td class="points_ill">+0,250</td>'),
             'клетка неработавшего помечена фиолетовым, и число в ней на месте'
         );
         $runner->assertTrue(
@@ -643,7 +643,7 @@ final class StatisticsChecks
         );
 
         $runner->assertTrue(str_contains($third, '<td>корректировка</td>'), 'у группы с корректировками столбец стоит');
-        $runner->assertTrue(str_contains($third, '<td class="points">7,000</td>'), 'число корректировки печатается как баллы');
+        $runner->assertTrue(str_contains($third, '<td class="points">+7,000</td>'), 'число корректировки печатается как баллы');
         $runner->assertTrue(!str_contains($third, '&lt;&lt;'), 'на третьем уровне стрелок нет вовсе');
         $runner->assertTrue(!str_contains($third, 'Показать статистику за'), 'и дороги наверх тоже нет');
 

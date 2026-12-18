@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace App\Tests\Checks;
 
+use App\Domain\Sum\PointsColor;
 use App\Http\Controller\DayController;
 use App\Infrastructure\Database\DayRepository;
 use App\Infrastructure\Database\MetaRepository;
@@ -61,6 +62,12 @@ final class DayScreenChecks
      * проверка чистая, а ожидание — «три знака», как в v2.
      */
     private const PRECISION = 3;
+
+    /**
+     * Предел цветовой шкалы таблицы дня — настройка statistics.color_limit_days (§16): в v2
+     * таблица дня красилась шкалой 6 баллов, и здесь она задана числом, как и точность.
+     */
+    private const COLOR_LIMIT = 6.0;
 
     /** Сколько расхождений показывать в списочных случаях: остальное только портит отчёт. */
     private const SHOWN_PROBLEMS = 5;
@@ -171,7 +178,7 @@ final class DayScreenChecks
         $runner->assertTrue(
             str_contains(
                 self::flatten(self::render($view, $with)),
-                '<a href="' . $address . '">Редактировать</a>'
+                '<a href="' . $address . '">редактировать</a>'
             ),
             'с правом «Изменение» ссылка напечатана'
         );
@@ -179,7 +186,7 @@ final class DayScreenChecks
         $without = self::screen(self::sampleRows(), '2026-12-08', self::sampleDayRow());
         $runner->assertSame('', $without['editUrl'], 'без права «Изменение» — ссылки нет');
         $runner->assertTrue(
-            !str_contains(self::flatten(self::render($view, $without)), 'Редактировать'),
+            !str_contains(self::flatten(self::render($view, $without)), 'редактировать'),
             'без права «Изменение» ссылки на экране нет вовсе'
         );
     }
@@ -224,7 +231,7 @@ final class DayScreenChecks
         );
 
         $runner->assertSame('5000₽', $table[0]['Оплата'], 'оплата строки — целые рубли со знаком');
-        $runner->assertSame('1,063', $table[0]['Баллы'], 'баллы строки — с запятой и тремя знаками');
+        $runner->assertSame('+1,063', $table[0]['Баллы'], 'баллы строки — с запятой и тремя знаками');
         $runner->assertSame(
             'НЕ УЧИТЫВАЕТСЯ',
             $table[1]['Баллы'],
@@ -237,8 +244,12 @@ final class DayScreenChecks
         );
 
         $runner->assertSame('', $table[2]['Время'], 'статус не «ОК»: времени нет');
-        $runner->assertSame('', $table[2]['Оплата'], 'статус не «ОК»: оплаты нет');
-        $runner->assertSame('', $table[2]['Баллы'], 'статус не «ОК»: баллов нет');
+        $runner->assertSame('0₽', $table[2]['Оплата'], 'статус не «ОК»: оплата нулём, как в v2 — 0₽');
+        $runner->assertSame(
+            '0,000',
+            $table[2]['Баллы'],
+            'статус не «ОК»: баллы нулём, как в v2 — 0,000 (решение 101, ответ 5)'
+        );
 
         $runner->assertSame(
             ['', 'ignore', 'ill', 'ignore ill'],
@@ -495,23 +506,30 @@ final class DayScreenChecks
             'разметка: строка о том, кто вносил данные'
         );
         $runner->assertTrue(
-            str_contains($paidHtml, '<td class="points">1,063</td>'),
+            str_contains($paidHtml, '<td class="points">+1,063</td>'),
             'разметка: баллы выровнены вправо моноширинным шрифтом'
+        );
+        $runner->assertTrue(
+            str_contains($paidHtml, '<td><i>i</i></td>'),
+            'разметка: первая клетка шапки — курсивное «i», как в v2'
         );
         $runner->assertTrue(
             str_contains($paidHtml, '<span class="h">Работа группы Икс во вторник'),
             'разметка: заголовок дня — абзац с классом «h», как в v2'
         );
         $runner->assertTrue(
-            str_contains($paidHtml, '<tr class="ignore"> <td></td> <td>Петров</td>'),
+            str_contains($paidHtml, '<tr class="ignore"')
+                && str_contains($paidHtml, '<td></td> <td>Петров</td>'),
             'разметка: строка вне учёта помечена классом ignore'
         );
         $runner->assertTrue(
-            str_contains($paidHtml, '<tr class="ill"> <td></td> <td>Сидоров</td> <td>Анна</td> <td>Б</td> <td></td>'),
-            'разметка: у строки со статусом не «ОК» времени и оплаты нет'
+            str_contains($paidHtml, '<tr class="ill"')
+                && str_contains($paidHtml, '<td></td> <td>Сидоров</td> <td>Анна</td> <td>Б</td> <td></td>')
+                && str_contains($paidHtml, 'style="background-color: #'),
+            'разметка: у строки со статусом не «ОК» времени нет, а фон и класс на месте'
         );
         $runner->assertTrue(
-            str_contains($paidHtml, '<tr class="ignore ill">'),
+            str_contains($paidHtml, '<tr class="ignore ill"'),
             'разметка: строка с двумя признаками помечена двумя классами'
         );
 
@@ -552,8 +570,9 @@ final class DayScreenChecks
 
         $calendarHtml = $view->renderPartial('day/calendar.php', $paid);
         $runner->assertTrue(
-            str_contains(self::flatten($calendarHtml), 'декабрь 2026'),
-            'календарь: в шапке месяц и год'
+            str_contains(self::flatten($calendarHtml), 'декабрь')
+                && str_contains(self::flatten($calendarHtml), '2026'),
+            'календарь: в шапке месяц и год — двумя строками, как в v2'
         );
         $runner->assertTrue(
             str_contains(
@@ -563,10 +582,20 @@ final class DayScreenChecks
             ),
             'календарь: клетка выходного — ссылка с классом и подписью'
         );
+        $runner->assertTrue(
+            str_contains(self::flatten($calendarHtml), '>08</span></td>'),
+            'календарь: число выбранного дня — текстом, без ссылки на ту же страницу (решение 102)'
+        );
+        $runner->assertTrue(
+            str_contains(self::flatten($calendarHtml), '<tr class="navigation">')
+                && str_contains(self::flatten($calendarHtml), self::address('/day/test_group/2026-12-07'))
+                && str_contains(self::flatten($calendarHtml), self::address('/day/test_group/2026-12-09')),
+            'календарь: третья строка — переход по дням, и только когда день попал в сетку'
+        );
         $runner->assertSame(
-            8,
+            9,
             substr_count($calendarHtml, '<tr'),
-            'календарь: строк столько, сколько нужно, — шапка, дни недели, пять недель и переход по дням'
+            'календарь: две строки навигации (годы и месяцы), дни недели, пять недель и переход по дням'
         );
     }
 
@@ -646,7 +675,8 @@ final class DayScreenChecks
             self::repositoryFacts($days, $instrument),
             $noDataDays,
             $weekFirstDay,
-            self::PRECISION
+            self::PRECISION,
+            self::COLOR_LIMIT
         );
 
         $table = self::table($data);
@@ -690,7 +720,7 @@ final class DayScreenChecks
         );
         $runner->assertSame($paid, $data['paid'], $label . ' (' . $date . '): признак «день оплачен» — по норме');
 
-        self::checkDetails($runner, $label, $date, $rows, $table);
+        self::checkDetails($runner, $label, $date, $rows, $table, $paid);
 
         if (self::cells($data) === []) {
             $runner->fail($label . ' (' . $date . ')', 'календарь дня пуст: ни одной клетки');
@@ -731,7 +761,14 @@ final class DayScreenChecks
      * @param list<array<string, mixed>> $rows
      * @param list<array<string, string>> $table
      */
-    private static function checkDetails(CheckRunner $runner, string $label, string $date, array $rows, array $table): void
+    private static function checkDetails(
+        CheckRunner $runner,
+        string $label,
+        string $date,
+        array $rows,
+        array $table,
+        bool $paid
+    ): void
     {
         $ignored = null;
         $other = null;
@@ -767,10 +804,12 @@ final class DayScreenChecks
                 $other['Время'],
                 $label . ' (' . $date . '): у строки со статусом не «ОК» времени нет'
             );
+            // На оплаченном дне столбец «Оплата» заполнен у каждой строки: у нерабочей там нуль
+            // (так печатал v2, пара show_day_1), а на неоплаченном дня столбца в разметке нет вовсе.
             $runner->assertSame(
-                '',
+                $paid ? '0₽' : '',
                 $other['Оплата'],
-                $label . ' (' . $date . '): у строки со статусом не «ОК» оплаты нет'
+                $label . ' (' . $date . '): оплата у строки не «ОК» — нуль или пусто по норме дня'
             );
             $runner->assertTrue(
                 str_contains($other['Класс'], 'ill'),
@@ -895,12 +934,19 @@ final class DayScreenChecks
                 'Имя' => (string) $row['Имя'],
                 'Статус' => $status,
                 'Время' => $worked ? self::minutes((int) $row['Время']) : '',
-                'Оплата' => $paid && $worked ? self::payment($row['Оплата']) : '',
+                // На оплаченном дне «Оплата» заполнена у каждой строки: у нерабочего дня
+                // там нуль, а не пустое место (как в v2, пара show_day_1).
+                'Оплата' => $paid ? self::payment($worked ? ($row['Оплата'] ?? 0.0) : 0.0) : '',
                 'Неоплаченное' => $paid && $worked ? self::minutes((int) $row['НеоплаченноеВремя']) : '',
+                // Баллы: знак перед ненулевым числом (решение 101), а строка не «ОК» печатает
+                // нуль, а не пустое место.
                 'Баллы' => $accounting === 0
                     ? 'НЕ УЧИТЫВАЕТСЯ'
-                    : ($worked ? self::points((float) $row['Баллы']) : ''),
+                    : self::points($worked ? (float) ($row['Баллы'] ?? 0.0) : 0.0),
                 'Класс' => trim(($accounting === 0 ? 'ignore' : '') . ' ' . ($worked ? '' : 'ill')),
+                // Фон строки — по числу баллов, шкалой дня. Формулу цвета проверяют SumScreenChecks
+                // и PointsChecks, здесь важно, что столбец доходит до разметки и что предел — 6.
+                'Фон' => PointsColor::of((float) ($row['Баллы'] ?? 0.0), self::COLOR_LIMIT),
             ];
         }
 
@@ -1016,12 +1062,15 @@ final class DayScreenChecks
 
     private static function points(float $value): string
     {
-        return number_format(
-            round($value, self::PRECISION),
-            self::PRECISION,
-            ',',
-            ''
-        );
+        $rounded = round($value, self::PRECISION);
+        $text = number_format($rounded, self::PRECISION, ',', '');
+
+        // Знак стоит перед любым ненулевым баллом, у нуля знака нет (решение 101, ответ 3)
+        if ($rounded === 0.0) {
+            return $text;
+        }
+
+        return $rounded > 0.0 ? '+' . $text : '-' . $text;
     }
 
     private static function payment(mixed $value): string
@@ -1084,6 +1133,7 @@ final class DayScreenChecks
             self::NO_DATA_DAYS,
             $weekFirstDay,
             self::PRECISION,
+            self::COLOR_LIMIT,
             $canEdit
         );
     }
