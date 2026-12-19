@@ -256,9 +256,10 @@ final class DayScreenChecks
         );
 
         $runner->assertSame(
-            ['', 'ignore', 'ill', 'ignore ill'],
+            ['', 'ignore', 'ill', 'ignore'],
             array_column($table, 'Класс'),
-            'классы строк: вне учёта, статус не «ОК» и оба признака сразу'
+            'классы строк: вне учёта, статус не «ОК», а строка с двумя признаками — «вне учёта»'
+            . ' одной ветвью, как в v2 (решение 106)'
         );
 
         $runner->assertSame(
@@ -522,19 +523,24 @@ final class DayScreenChecks
             'разметка: заголовок дня — абзац с классом «h», как в v2'
         );
         $runner->assertTrue(
-            str_contains($paidHtml, '<tr class="ignore"')
+            str_contains($paidHtml, '<tr class="ignore">')
                 && str_contains($paidHtml, '<td></td> <td>Петров</td>'),
-            'разметка: строка вне учёта помечена классом ignore'
+            'разметка: строка вне учёта помечена классом ignore и inline-стиля не несёт'
         );
         $runner->assertTrue(
-            str_contains($paidHtml, '<tr class="ill"')
-                && str_contains($paidHtml, '<td></td> <td>Сидоров</td> <td>Анна</td> <td>Б</td> <td></td>')
-                && str_contains($paidHtml, 'style="background-color: #'),
-            'разметка: у строки со статусом не «ОК» времени нет, а фон и класс на месте'
+            str_contains($paidHtml, '<tr class="ill">')
+                && str_contains($paidHtml, '<td></td> <td>Сидоров</td> <td>Анна</td> <td>Б</td> <td></td>'),
+            'разметка: у строки со статусом не «ОК» времени нет, а фон даёт класс, а не inline-стиль'
         );
         $runner->assertTrue(
-            str_contains($paidHtml, '<tr class="ignore ill"'),
-            'разметка: строка с двумя признаками помечена двумя классами'
+            str_contains($paidHtml, '<tr class="ignore"> <td></td> <td>Кузнецов</td>')
+                && !str_contains($paidHtml, 'ignore ill'),
+            'разметка: строка с двумя признаками — «вне учёта» одной ветвью, как в v2'
+        );
+        $runner->assertTrue(
+            str_contains($paidHtml, '<tr style="background-color: #')
+                && str_contains($paidHtml, '<td>1</td> <td>Иванов</td>'),
+            'разметка: фон по баллам стоит inline-стилем на считанной строке, как в v2'
         );
 
         $free = self::flatten(self::render($view, self::screen(self::sampleRows(), '2026-12-08')));
@@ -947,10 +953,11 @@ final class DayScreenChecks
                 'Баллы' => $accounting === 0
                     ? 'НЕ УЧИТЫВАЕТСЯ'
                     : self::points($worked ? (float) ($row['Баллы'] ?? 0.0) : 0.0),
-                'Класс' => trim(($accounting === 0 ? 'ignore' : '') . ' ' . ($worked ? '' : 'ill')),
-                // Фон строки — по числу баллов, шкалой дня. Формулу цвета проверяют SumScreenChecks
-                // и PointsChecks, здесь важно, что столбец доходит до разметки и что предел — 6.
-                'Фон' => PointsColor::of((float) ($row['Баллы'] ?? 0.0), self::COLOR_LIMIT),
+                'Класс' => $accounting === 0 ? 'ignore' : ($worked ? '' : 'ill'),
+                // Фон строки — по числу баллов, шкалой дня, и только у строки, участвующей в среднем
+                // (решение 106). Формулу цвета проверяют SumScreenChecks и PointsChecks, здесь важно,
+                // что столбец доходит до разметки и что предел — 6.
+                'Фон' => $counted ? PointsColor::of((float) ($row['Баллы'] ?? 0.0), self::COLOR_LIMIT) : '',
             ];
         }
 
