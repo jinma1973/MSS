@@ -33,6 +33,7 @@ use App\Tests\Checks\GroupChecks;
 use App\Tests\Checks\GroupNormChecks;
 use App\Tests\Checks\HealthChecks;
 use App\Tests\Checks\MaintenanceChecks;
+use App\Tests\Checks\MenuChecks;
 use App\Tests\Checks\MetaChecks;
 use App\Tests\Checks\ParamsChecks;
 use App\Tests\Checks\PeriodChecks;
@@ -189,12 +190,20 @@ $wanted = static function (string $name) use ($onlyCases, &$knownCases): bool {
     return $onlyCases === null || in_array($name, $onlyCases, true);
 };
 
-// Порядок — от простого к сложному: группы и границы учёта (без них не выбрать данные для
+// Порядок — от простого к сложному: меню каркаса (оно не читает ни базы, ни настроек), группы
+// и границы учёта (без них не выбрать данные для
 // остальных проверок), формула, календарь и состояния дня, день, сумма за период, статистика,
 // настройки. Календарь идёт после границ учёта: он сверяет свои состояния с экраном дня,
 // а для этого нужны группы, у которых эти границы посчитаны. Экраны идут последними:
 // экран дня читает настройки (порог «нет данных», первый день недели), а экран суммы —
 // после него, потому что оба показывают один и тот же период одними и теми же данными.
+//
+// Меню каркаса идёт самым первым: оно не читает ни базы, ни настроек, а разметка каркаса — общая
+// для всех страниц, поэтому случай меню не зависит ни от чего, что готовят соседи по прогону.
+if ($wanted('MenuChecks')) {
+    MenuChecks::run($runner);
+}
+
 if ($wanted('GroupChecks')) {
     GroupChecks::run($runner, $pdo);
 }

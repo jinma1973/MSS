@@ -23,6 +23,9 @@
  * @var string $calendarUrl путь к экрану дня для пункта «Календарь работы»: латиница группы
  *     страницы и день, посчитанный точкой входа (решение 97). Пусто, если группа не нашлась, —
  *     тогда пункт печатается словами, без ссылки
+ * @var string $statsUrl путь к статистике за весь учётный период для пункта «Статистика»: та же
+ *     латиница, тот же день (третий уровень его не читает) и уровень показа значением адреса
+ *     (решение 107). Пусто там же, где пусто у «Календаря работы», — и печатается пункт так же
  */
 use App\Domain\Auth\Rights;
 use App\Domain\Auth\User;
@@ -93,11 +96,18 @@ $screenTitle = $docTitle !== '' ? $docTitle : (is_string($title ?? null) ? $titl
 // готовым из точки входа, в разметке не считается ни день, ни группа. Право у пункта то же,
 // что у самого экрана дня, — «Просмотр» на группу страницы.
 //
+// «Статистика» стоит сразу за «Календарём работы» и ведёт на статистику **за весь учётный период**
+// (решение 107): у экрана статистики три уровня показа, и «весь период» — третий из них, а месяц
+// и год — ступени к нему. Поэтому дата в её адресе ничего не выбирает (третий уровень её не
+// читает) и взята та же, что у дня пункта; собирает адрес, как и у «Календаря работы», точка
+// входа. Право у пункта то же, что у самого экрана статистики, — «Просмотр» на группу страницы.
+//
 // Владельцу «Техобслуживания» видны его экраны, администратору группы — свои; оба права бывают
 // у одного человека, и это не ошибка: они разные (решения 74 и 85).
 $pageGroup = is_string($pageGroup ?? null) ? $pageGroup : '';
 $pageLatin = is_string($pageLatin ?? null) ? $pageLatin : '';
 $calendarUrl = is_string($calendarUrl ?? null) ? $calendarUrl : '';
+$statsUrl = is_string($statsUrl ?? null) ? $statsUrl : '';
 $inGroup = $pageLatin === '' ? '' : '/' . rawurlencode($pageLatin);
 $ownGroup = $pageGroup === $user->group();
 ?>
@@ -107,14 +117,22 @@ $ownGroup = $pageGroup === $user->group();
 // в запросе; строка запроса не в счёт: /day/viola/2026-12-08 и /day/viola/2026-12-08?month=2026-12 —
 // одна страница.
 //
+// Срезается она у обоих адресов: у пункта она бывает своя — «Статистика» ведёт на
+// /statistics/…?level=3, и без этого её пункт на экране статистики вёл бы на него же.
+//
 // Разделитель « | » и жирный текущий пункт — из v2 (class='menu', .menu_active): меню там было
 // строкой текста с разделителями, а текущий экран стоял в нём не ссылкой, а жирными словами.
 $currentPath = is_string($currentPath ?? null) ? $currentPath : '';
-$here = static function (string ...$addresses) use ($currentPath): bool {
-    $path = rtrim($currentPath, '/');
+$withoutQuery = static function (string $address): string {
+    $query = strpos($address, '?');
+
+    return $query === false ? $address : substr($address, 0, $query);
+};
+$here = static function (string ...$addresses) use ($currentPath, $withoutQuery): bool {
+    $path = rtrim($withoutQuery($currentPath), '/');
 
     foreach ($addresses as $address) {
-        if (rtrim($address, '/') === $path) {
+        if (rtrim($withoutQuery($address), '/') === $path) {
             return true;
         }
     }
@@ -136,8 +154,10 @@ $items = [
 ];
 
 if ($user->covers(Rights::VIEW, $pageGroup)) {
-    // Своего адреса у пункта может и не быть (группа не нашлась) — тогда он печатается словами
+    // Своего адреса у пункта может и не быть (группа не нашлась) — тогда он печатается словами.
+    // Правило это у обоих пунктов одно: оба ведут на экраны одной и той же группы страницы.
     $items[] = $calendarUrl === '' ? e('Календарь работы') : $item($calendarUrl, 'Календарь работы');
+    $items[] = $statsUrl === '' ? e('Статистика') : $item($statsUrl, 'Статистика');
 }
 
 if ($user->covers(Rights::ADMIN, $pageGroup)) {

@@ -82,7 +82,9 @@
       (дальше) corrections/  history/
     tests/
       .htaccess              прямой доступ к tests/ закрыт
-      Checks/                случаи: PointsChecks (формула и согласие PHP↔SQL),
+      Checks/                случаи: MenuChecks (меню каркаса: состав и порядок пунктов, адрес
+                             «Статистики», текущий пункт словами, заголовок окна, черта),
+                             PointsChecks (формула и согласие PHP↔SQL),
                              DayChecks (день из базы), DayScreenChecks (экран дня: строки таблицы,
                              календарь, разметка), DayEditChecks и DaySaveChecks (форма правки
                              и запись дня), PeriodChecks, SumScreenChecks (сумма за период:

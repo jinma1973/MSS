@@ -18,6 +18,7 @@ use App\Tests\Checks\GroupChecks;
 use App\Tests\Checks\GroupNormChecks;
 use App\Tests\Checks\HealthChecks;
 use App\Tests\Checks\MaintenanceChecks;
+use App\Tests\Checks\MenuChecks;
 use App\Tests\Checks\MetaChecks;
 use App\Tests\Checks\ParamsChecks;
 use App\Tests\Checks\PeriodChecks;
@@ -78,6 +79,8 @@ final class TestsController
 
         // Тот же порядок и те же случаи, что в консоли (tests/run.php): расхождение между
         // страницей и командой означало бы, что проверки зависят от способа запуска.
+        // Меню каркаса — первым: оно не читает ни базы, ни настроек.
+        MenuChecks::run($runner);
         GroupChecks::run($runner, $pdo);
         MetaChecks::run($runner, $pdo);
         CalendarChecks::run($runner, $pdo);

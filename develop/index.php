@@ -29,6 +29,7 @@ use App\Infrastructure\Database\GroupRepository;
 use App\Infrastructure\Database\MetaRepository;
 use App\Infrastructure\Database\SettingsRepository;
 use App\Infrastructure\Database\SqlLog;
+use App\Infrastructure\Database\StatsRepository;
 use App\Infrastructure\Database\UserRepository;
 use App\Support\Config\Config;
 use App\Support\Config\Settings;
@@ -302,6 +303,7 @@ $user = null;
 $pageGroup = '';
 $pageLatin = '';
 $calendarUrl = '';
+$statsUrl = '';
 
 if ($match->right !== null) {
     $pdo = Connection::create((array) $config->get('db', []), $sqlLog);
@@ -353,6 +355,18 @@ if ($match->right !== null) {
     // Показывает его разметка и только тому, у кого есть право «Просмотр» на группу страницы, —
     // то же право, каким открывается сам экран дня.
     $calendarUrl = $menuLatin === '' ? '' : '/day/' . rawurlencode($menuLatin) . '/' . $today;
+
+    // Адрес пункта меню «Статистика» (решение 107) — статистика за весь учётный период. Собран он
+    // здесь же и из того же, что адрес дня: группа страницы и день. День в нём, правда, ничего
+    // не выбирает — «весь период» это третий уровень показа, а его ни месяц, ни год не читают
+    // (`StatsRepository`). Взят он затем, чтобы адрес остался таким же, как у столбцов статистики
+    // и у списка групп: уровня без даты у этого экрана нет. Уровень показа идёт значением адреса
+    // (`?level=3`) — тем же, каким его открывает список групп, и тем же, что стоит в шапке
+    // самого экрана статистики.
+    $statsUrl = $menuLatin === ''
+        ? ''
+        : '/statistics/' . rawurlencode($menuLatin) . '/' . $today
+            . '?level=' . StatsRepository::LEVEL_YEARS;
 }
 
 // Кто вошёл — в общие значения вида: раскладка печатает его имя, а контроллер дня по нему решает,
@@ -371,9 +385,10 @@ $view->share('pageLatin', $pageLatin);
 // адрес с ?month= и без него — одна и та же страница.
 $view->share('currentPath', $path);
 
-// Адрес пункта меню «Календарь работы» — туда же: он собран из группы страницы и дня, а группа
-// известна шлюзу. Пусто у страниц без права: там меню и нет.
+// Адреса пунктов меню «Календарь работы» и «Статистика» — туда же: оба собраны из группы страницы,
+// а группа известна шлюзу. Пусто у страниц без права: там меню и нет.
 $view->share('calendarUrl', $calendarUrl);
+$view->share('statsUrl', $statsUrl);
 
 $result = ($match->handler)($match->params);
 
