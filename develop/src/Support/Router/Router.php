@@ -13,14 +13,15 @@ namespace App\Support\Router;
  * Базовый путь отрезается от запроса, поэтому один и тот же код работает
  * и в /develop/, и в корне сайта. Первое совпадение выигрывает.
  *
- * У маршрута может быть право (§5). Роутер его только носит и отдаёт вместе с совпадением:
- * кто вошёл и что ему можно — вопрос не сюда, а к проверке прав, которая идёт за роутингом.
- * Поэтому право здесь слово, а не класс: роутеру незачем знать про права ничего, кроме названия.
+ * У маршрута может быть право (§5) и имя его пункта меню (§16, решение 108). Роутер и то и другое
+ * только носит и отдаёт вместе с совпадением: кто вошёл, что ему можно и под каким пунктом стоит
+ * страница — вопросы не сюда, а к проверке прав и к каркасу, которые идут за роутингом. Поэтому
+ * и право, и имя здесь слова, а не классы: роутеру незачем знать о них ничего, кроме названия.
  */
 final class Router
 {
     /**
-     * @var list<array{method: string, regex: string, handler: callable, right: string|null}>
+     * @var list<array{method: string, regex: string, handler: callable, right: string|null, menu: string|null}>
      */
     private array $routes = [];
 
@@ -30,30 +31,34 @@ final class Router
 
     /**
      * @param string|null $right право маршрута (`Rights::VIEW` и прочие) или null, если права нет
+     * @param string|null $menu  имя пункта меню (`Menu::DAY` и прочие) или null, если экрана нет
      */
-    public function get(string $pattern, callable $handler, ?string $right = null): void
+    public function get(string $pattern, callable $handler, ?string $right = null, ?string $menu = null): void
     {
-        $this->add('GET', $pattern, $handler, $right);
+        $this->add('GET', $pattern, $handler, $right, $menu);
     }
 
     /**
      * @param string|null $right право маршрута (`Rights::VIEW` и прочие) или null, если права нет
+     * @param string|null $menu  имя пункта меню (`Menu::DAY` и прочие) или null, если экрана нет
      */
-    public function post(string $pattern, callable $handler, ?string $right = null): void
+    public function post(string $pattern, callable $handler, ?string $right = null, ?string $menu = null): void
     {
-        $this->add('POST', $pattern, $handler, $right);
+        $this->add('POST', $pattern, $handler, $right, $menu);
     }
 
     /**
      * @param string|null $right право маршрута (`Rights::VIEW` и прочие) или null, если права нет
+     * @param string|null $menu  имя пункта меню (`Menu::DAY` и прочие) или null, если экрана нет
      */
-    public function add(string $method, string $pattern, callable $handler, ?string $right = null): void
+    public function add(string $method, string $pattern, callable $handler, ?string $right = null, ?string $menu = null): void
     {
         $this->routes[] = [
             'method' => strtoupper($method),
             'regex' => self::compile($pattern),
             'handler' => $handler,
             'right' => $right,
+            'menu' => $menu,
         ];
     }
 
@@ -81,7 +86,7 @@ final class Router
                 }
             }
 
-            return new RouteMatch($route['handler'], $params, $route['right']);
+            return new RouteMatch($route['handler'], $params, $route['right'], $route['menu']);
         }
 
         return null;

@@ -10,17 +10,23 @@ namespace App\Support\Router;
  * Право едет вместе с совпадением, а не лежит отдельным списком: маршрут и его право называются
  * в одном месте (`index.php`), и разойтись им негде. Право — слово из §5, а не класс: роутеру
  * незачем знать про права что-либо, кроме названия, а проверяет его тот, кто идёт за роутингом.
+ *
+ * Имя пункта меню едет там же и так же (решение 108): пункт отвечает экрану, а не адресу, и знает
+ * об этом сам экран — точнее, его маршрут, где право и имя стоят рядом. Роутеру и это имя — слово,
+ * которое он только носит (`Menu::DAY` и прочие).
  */
 final class RouteMatch
 {
     /**
      * @param array<string, string> $params разобранные параметры пути
      * @param string|null           $right  право маршрута (`Rights::VIEW` и прочие) или null, если права нет
+     * @param string|null           $menu   имя пункта меню (`Menu::VIEW` и прочие) или null, если экрана у маршрута нет
      */
     public function __construct(
         public readonly mixed $handler,
         public readonly array $params,
         public readonly ?string $right = null,
+        public readonly ?string $menu = null,
     ) {
     }
 }

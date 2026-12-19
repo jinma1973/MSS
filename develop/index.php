@@ -37,6 +37,7 @@ use App\Support\Date\DateText;
 use App\Support\Router\Router;
 use App\Support\Security\Csrf;
 use App\Support\Session\Session;
+use App\Support\View\Menu;
 use App\Support\View\View;
 
 define('APP_ROOT', __DIR__);
@@ -143,6 +144,13 @@ if (!$gateway->handle()) {
 }
 
 // 6. Маршрутизация.
+//
+// У маршрута, кроме права, есть имя его пункта меню (§16) — четвёртый довод (решение 108). Пункт
+// отвечает экрану, а не адресу: у экрана дня адресов два (сам день с любой датой и форма правки),
+// у «Управления группой» — три, у «Статистики» — по одному на каждый уровень показа. Имя у всех
+// адресов экрана одно, и по нему каркас отмечает пункт. Называет имя сам маршрут, рядом с правом:
+// так же, как право, оно едет до каркаса и ничего по дороге не решает — роутер его только носит.
+// У маршрутов без экрана (вход, выход, ответ «приложение живо») имени нет: там и меню нет.
 $router = new Router(APP_BASE);
 
 // Главная — переход на учёт своей группы (§5): / и /sum/{группа} — один экран за разными дверями,
@@ -153,7 +161,7 @@ $router = new Router(APP_BASE);
 // отправляла на форму входа, в том числе вошедших. Не вошедшего на форму входа отправляет шлюз,
 // и обещанное «/sum/{своя группа} или /login» получается на этом праве, без второго шлюза.
 $home = new HomeController($config, $view, $sqlLog);
-$router->get('/', [$home, 'index'], Rights::VIEW);
+$router->get('/', [$home, 'index'], Rights::VIEW, Menu::SUM);
 
 // Диагностика каркаса (§16) — отдельным адресом и под правом «Техобслуживание».
 // Раньше она стояла на главной; оттуда она ушла, потому что у главной теперь своё дело, а у этой
@@ -161,7 +169,7 @@ $router->get('/', [$home, 'index'], Rights::VIEW);
 // сессии и число строк в таблицах. Это дело того, кто отвечает за всю систему, а не каждой группы,
 // поэтому право здесь «Техобслуживание», а не «Просмотр» (решение 74, §13, п. 30).
 $health = new HealthController($config, $view, $sqlLog);
-$router->get('/_health', [$health, 'index'], Rights::SERVICE);
+$router->get('/_health', [$health, 'index'], Rights::SERVICE, Menu::HEALTH);
 
 // Проверки вместо PHPUnit: Composer на хосте недоступен, vendor/ выгрузить нечем
 // (architecture.md §1).
@@ -169,33 +177,33 @@ $router->get('/_health', [$health, 'index'], Rights::SERVICE);
 // открыты только тому, кто отвечает за всю систему. Набор случаев здесь тот же, что в консольном
 // прогоне (tests/run.php): страница и консоль вызывают одни и те же файлы, а не два похожих списка.
 $tests = new TestsController($config, $view, $sqlLog);
-$router->get('/_tests', [$tests, 'index'], Rights::SERVICE);
+$router->get('/_tests', [$tests, 'index'], Rights::SERVICE, Menu::TESTS);
 
 // Экран дня (architecture.md §5 и §7). Шаблон маршрута нарочно без проверок вида
 // {date:[0-9]{4}-[0-9]{2}-[0-9]{2}}: адрес разбирает DayController, чтобы опечатка в дате
 // давала 404 со списком групп, а не ответ маршрутизатора без него.
 $day = new DayController($config, $view, $sqlLog);
-$router->get('/day/{group}/{date}', [$day, 'show'], Rights::VIEW);
+$router->get('/day/{group}/{date}', [$day, 'show'], Rights::VIEW, Menu::DAY);
 
 // Страница правки дня (architecture.md §5 и §7). Адрес — тот же экран дня плюс /edit: разбор
 // адреса и 404 со списком групп здесь те же, что у просмотра, поэтому и контроллер тот же.
-$router->get('/day/{group}/{date}/edit', [$day, 'edit'], Rights::EDIT);
+$router->get('/day/{group}/{date}/edit', [$day, 'edit'], Rights::EDIT, Menu::DAY);
 
 // Сохранение дня (architecture.md §5 и §7, sql-layer/10). Адрес записи — адрес дня, а не страницы
 // правки: правка — это чтение, а запись — отдельное действие над днём. Ответ — перенаправление
 // на экран дня, чтобы обновление страницы не сохраняло день второй раз.
-$router->post('/day/{group}/{date}', [$day, 'save'], Rights::EDIT);
+$router->post('/day/{group}/{date}', [$day, 'save'], Rights::EDIT, Menu::DAY);
 
 // Экран суммы за период (architecture.md §6). Шаблон маршрута тоже без проверок: период
 // разбирает SumController — тогда непонятая дата даёт слова на экране, а не ответ без экрана.
 $sum = new SumController($config, $view, $sqlLog);
-$router->get('/sum/{group}', [$sum, 'show'], Rights::VIEW);
+$router->get('/sum/{group}', [$sum, 'show'], Rights::VIEW, Menu::SUM);
 
 // Экран статистики (architecture.md §7). Дата в адресе обязательна: статистика показывает
 // период, в который попадает эта дата, а месяц и год по ней считает StatsController. Уровень
 // показа идёт значением адреса (?level=1|2|3) и по умолчанию первый, как в v2.
 $stats = new StatsController($config, $view, $sqlLog);
-$router->get('/statistics/{group}/{date}', [$stats, 'show'], Rights::VIEW);
+$router->get('/statistics/{group}/{date}', [$stats, 'show'], Rights::VIEW, Menu::STATS);
 
 // Музыканты группы (§5 и §16). Группа — в адресе, а не только у вошедшего (решение 83): без неё
 // берётся своя, поэтому старые ссылки и закладки работают как работали, а с нею открывается чужая —
@@ -210,30 +218,30 @@ $router->get('/statistics/{group}/{date}', [$stats, 'show'], Rights::VIEW);
 // именем нажатой кнопки, и отдельного адреса на каждую кнопку нет. Ответ на действие —
 // перенаправление сюда же (303), поэтому кнопка "обновить" не повторяет запись.
 $users = new SettingsUsersController($config, $view, $sqlLog);
-$router->get('/settings/users', [$users, 'index'], Rights::ADMIN);
-$router->post('/settings/users', [$users, 'action'], Rights::ADMIN);
-$router->get('/settings/users/{group}', [$users, 'index'], Rights::ADMIN);
-$router->post('/settings/users/{group}', [$users, 'action'], Rights::ADMIN);
-$router->get('/settings/users/{group}/{surname}/{name}', [$users, 'card'], Rights::ADMIN);
-$router->post('/settings/users/{group}/{surname}/{name}', [$users, 'cardAction'], Rights::ADMIN);
+$router->get('/settings/users', [$users, 'index'], Rights::ADMIN, Menu::USERS);
+$router->post('/settings/users', [$users, 'action'], Rights::ADMIN, Menu::USERS);
+$router->get('/settings/users/{group}', [$users, 'index'], Rights::ADMIN, Menu::USERS);
+$router->post('/settings/users/{group}', [$users, 'action'], Rights::ADMIN, Menu::USERS);
+$router->get('/settings/users/{group}/{surname}/{name}', [$users, 'card'], Rights::ADMIN, Menu::USERS);
+$router->post('/settings/users/{group}/{surname}/{name}', [$users, 'cardAction'], Rights::ADMIN, Menu::USERS);
 
 // Группы: список, заведение, переименование и удаление (§5 и §16). Право — «Техобслуживание»:
 // список групп и их имена общие для всей системы, а не для одной группы, поэтому группы в адресе
 // нет — есть она сама, списком. Действий три, адрес один: они различаются именем нажатой кнопки.
 // Ответ — перенаправление сюда же (303), поэтому обновление страницы не повторяет запись.
 $groups = new SettingsGroupsController($config, $view, $sqlLog);
-$router->get('/settings/groups', [$groups, 'index'], Rights::SERVICE);
-$router->post('/settings/groups', [$groups, 'action'], Rights::SERVICE);
+$router->get('/settings/groups', [$groups, 'index'], Rights::SERVICE, Menu::GROUPS);
+$router->post('/settings/groups', [$groups, 'action'], Rights::SERVICE, Menu::GROUPS);
 
 // Норма оплаты группы (§5 и §16). Право — «Администрирование», как у музыкантов, и группа тоже
 // в адресе (решение 83): без неё — своя, с нею — названная, и это уже чужая группа для того, у кого
 // есть «АдминистрированиеЧужой». Это второе «своё» право этапа: администратор альтов в виолончелях
 // никто. Экран новый — в v2 норму правили в базе руками.
 $groupSettings = new SettingsGroupController($config, $view, $sqlLog);
-$router->get('/settings/group', [$groupSettings, 'index'], Rights::ADMIN);
-$router->post('/settings/group', [$groupSettings, 'action'], Rights::ADMIN);
-$router->get('/settings/group/{group}', [$groupSettings, 'index'], Rights::ADMIN);
-$router->post('/settings/group/{group}', [$groupSettings, 'action'], Rights::ADMIN);
+$router->get('/settings/group', [$groupSettings, 'index'], Rights::ADMIN, Menu::GROUP);
+$router->post('/settings/group', [$groupSettings, 'action'], Rights::ADMIN, Menu::GROUP);
+$router->get('/settings/group/{group}', [$groupSettings, 'index'], Rights::ADMIN, Menu::GROUP);
+$router->post('/settings/group/{group}', [$groupSettings, 'action'], Rights::ADMIN, Menu::GROUP);
 
 // Техобслуживание: закрыть и открыть базу (§5 и §16). Экран системный, а не групповой:
 // переключатель один на всю базу, поэтому группы в адресе у него нет и быть не может, а право —
@@ -243,8 +251,8 @@ $router->post('/settings/group/{group}', [$groupSettings, 'action'], Rights::ADM
 // не повторяет запись. В v2 переключатель был ссылкой в служебной мелочи, и состояния
 // на ней видно не было.
 $maintenance = new SettingsMaintenanceController($config, $view, $sqlLog);
-$router->get('/settings/maintenance', [$maintenance, 'index'], Rights::SERVICE);
-$router->post('/settings/maintenance', [$maintenance, 'action'], Rights::SERVICE);
+$router->get('/settings/maintenance', [$maintenance, 'index'], Rights::SERVICE, Menu::MAINTENANCE);
+$router->post('/settings/maintenance', [$maintenance, 'action'], Rights::SERVICE, Menu::MAINTENANCE);
 
 // Параметры: правила-числа, общие для всех групп (§5 и §16). Экран тоже системный: настройки
 // у всех групп одни и те же, поэтому группы в адресе у него нет, а право — «Техобслуживание».
@@ -253,8 +261,8 @@ $router->post('/settings/maintenance', [$maintenance, 'action'], Rights::SERVICE
 // Группа «Сессия и служебное» на экран не попала: эти настройки нужны раньше, чем приложение
 // узнаёт, где база (решение 96), и остались в config.php.
 $params = new SettingsParamsController($config, $view, $sqlLog);
-$router->get('/settings/params', [$params, 'index'], Rights::SERVICE);
-$router->post('/settings/params', [$params, 'action'], Rights::SERVICE);
+$router->get('/settings/params', [$params, 'index'], Rights::SERVICE, Menu::PARAMS);
+$router->post('/settings/params', [$params, 'action'], Rights::SERVICE, Menu::PARAMS);
 
 // Вход и выход (§5, решения 68–69). Права у них нет: с правом на вход не вошёл бы никто.
 // Выход — отдельный адрес, и он принимает и GET, и POST: «выход» в раскладке — ссылка, а форма
@@ -380,10 +388,12 @@ $view->share('user', $user);
 $view->share('pageGroup', $pageGroup);
 $view->share('pageLatin', $pageLatin);
 
-// Адрес этой страницы — туда же: по нему каркас решает, что пункт меню ведёт на неё саму,
-// и печатает такой пункт словами, без ссылки (решение 102). Путь уже без строки запроса:
-// адрес с ?month= и без него — одна и та же страница.
-$view->share('currentPath', $path);
+// Имя экрана — туда же: по нему каркас отмечает пункт меню, под которым стоит страница, и печатает
+// его словами, без ссылки (решения 102 и 108). Имя даёт маршрут, а не путь запроса: у экрана бывает
+// несколько адресов, и сверка путей отмечала пункт только на одном из них — на дне с другой датой,
+// на правке дня и на карточке человека не подсвечивался никто. Пусто у страниц без экрана (вход,
+// ответ «приложение живо»), и меню там тоже нет.
+$view->share('currentMenu', (string) ($match->menu ?? ''));
 
 // Адреса пунктов меню «Календарь работы» и «Статистика» — туда же: оба собраны из группы страницы,
 // а группа известна шлюзу. Пусто у страниц без права: там меню и нет.
