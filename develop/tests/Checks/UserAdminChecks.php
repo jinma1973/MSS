@@ -448,8 +448,8 @@ final class UserAdminChecks
             }
 
             $router->add(
-                (string) ($m[1] ?? ''),
-                (string) ($m[2] ?? ''),
+                $m[1],
+                $m[2],
                 static function (): void {},
                 self::word('/Rights::([A-Z_]+)/', $call),
                 self::word('/Menu::([A-Z_]+)/', $call),
