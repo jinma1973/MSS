@@ -679,13 +679,25 @@ final class DayScreenChecks
             'оформление: рамка таблицы дня встаёт под календарём и прокручивается вбок'
         );
 
+        // Место правила важнее его слов: объявленное вне @media, оно переделало бы и широкий
+        // экран. Здесь же проверяется, что на узком экране убраны оба выравнивания вправо —
+        // счётчик сессии и календарь (решение 112): выровненному вправо на телефоне места нет.
         $narrowAt = strpos($rules, '@media(max-width:40em){');
-        $paddingAt = strpos($rules, '.wrap{padding:0.4cm5px}');
+        $inside = [
+            '.wrap{padding:0.4cm5px}',
+            '.calendar{float:none}',
+            '.user.session{float:none;display:block}',
+            '.sql_log{margin:0.4cm5px}',
+        ];
 
-        $runner->assertTrue(
-            $narrowAt !== false && $paddingAt !== false && $paddingAt > $narrowAt,
-            'оформление: прокрутка и отступы 5px объявлены только на узком экране — широкая страница остаётся как в v2'
-        );
+        foreach ($inside as $rule) {
+            $at = strpos($rules, $rule);
+
+            $runner->assertTrue(
+                $narrowAt !== false && $at !== false && $at > $narrowAt,
+                'оформление: ' . $rule . ' — только узкий экран, широкая страница остаётся как в v2'
+            );
+        }
     }
 
     // ─── Экран дня в базе ────────────────────────────────────────────────────────
