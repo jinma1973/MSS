@@ -67,6 +67,12 @@ final class DayScreenChecks
     private const SIGN_PLACE = "\u{00A0}";
 
     /**
+     * Промежуток между числом и словом времени — неразрывный (решение 111): так у значения
+     * остаётся один переносимый промежуток, и стоит он между часами и минутами.
+     */
+    private const NUMBER_WORD = "\u{00A0}";
+
+    /**
      * Предел цветовой шкалы таблицы дня — настройка statistics.color_limit_days (§16): в v2
      * таблица дня красилась шкалой 6 баллов, и здесь она задана числом, как и точность.
      */
@@ -137,6 +143,7 @@ final class DayScreenChecks
         }
 
         self::markup($runner);
+        self::style($runner);
 
         $runner->group('Экран дня в базе');
 
@@ -220,19 +227,37 @@ final class DayScreenChecks
             'номера строк: счётчик только по строкам, участвующим в среднем'
         );
 
-        $runner->assertSame('5 часов', $table[0]['Время'], 'время строки — часами и минутами');
-        $runner->assertSame('1 час', $table[1]['Время'], 'час в единственном числе — «1 час»');
+        $runner->assertSame(self::words(5, 'часов'), $table[0]['Время'], 'время строки — часами и минутами');
+        $runner->assertSame(self::words(1, 'час'), $table[1]['Время'], 'час в единственном числе — «1 час»');
         $runner->assertSame(
-            '2 часа 7 минут',
+            self::words(2, 'часа') . ' ' . self::words(7, 'минут'),
             $table[0]['Неоплаченное'],
             'неоплаченное время строки — часами и минутами'
         );
         $runner->assertSame(
-            '0 часов',
+            self::words(0, 'часов'),
             $table[1]['Неоплаченное'],
             'нулевое время печатается, а не пропускается: «0 часов»'
         );
 
+                // Переносы внутри значения (решение 111): промежуток между числом и словом неразрывный,
+        // а между часами и минутами — обычный. Значит, у значения с минутами переносимый
+        // промежуток ровно один и стоит он посередине, а целые часы не переносятся вовсе.
+        $runner->assertSame(
+            2,
+            substr_count($table[0]['Неоплаченное'], self::NUMBER_WORD),
+            'у «2 часа 7 минут» оба промежутка между числом и словом неразрывные'
+        );
+        $runner->assertSame(
+            1,
+            substr_count($table[0]['Неоплаченное'], ' '),
+            'у «2 часа 7 минут» переносимый промежуток один — между часами и минутами'
+        );
+        $runner->assertSame(
+            0,
+            substr_count($table[0]['Время'], ' ') + substr_count($table[1]['Время'], ' ') + substr_count($table[1]['Неоплаченное'], ' '),
+            'у целых часов переносимых промежутков нет: «5 часов», «1 час» и «0 часов» стоят одной строкой'
+        );
         $runner->assertSame('5000₽', $table[0]['Оплата'], 'оплата строки — целые рубли со знаком');
         $runner->assertSame('+1,063', $table[0]['Баллы'], 'баллы строки — с запятой и тремя знаками');
         $runner->assertSame(
@@ -519,6 +544,16 @@ final class DayScreenChecks
             'разметка: первая клетка шапки — курсивное «i», как в v2'
         );
         $runner->assertTrue(
+            str_contains($paidHtml, '<td>Баллы за&nbsp;день</td>')
+                && !str_contains($paidHtml, '<td>Баллы за день</td>'),
+            'разметка: «Баллы за день» — с неразрывным промежутком внутри: перенос только сразу после «Баллы» (решение 111)'
+        );
+        $runner->assertTrue(
+            str_contains($paidHtml, '<div class="table_scroll">')
+                && str_contains($paidHtml, '<table class="musicians">'),
+            'разметка: таблица дня стоит в своей рамке прокрутки (решение 111)'
+        );
+        $runner->assertTrue(
             str_contains($paidHtml, '<span class="h">Работа группы Икс во вторник'),
             'разметка: заголовок дня — абзац с классом «h», как в v2'
         );
@@ -561,6 +596,10 @@ final class DayScreenChecks
         $runner->assertTrue(
             !str_contains($empty, '<table class="musicians">'),
             'пустой день: таблицы музыкантов нет вовсе'
+        );
+        $runner->assertTrue(
+            !str_contains($empty, 'table_scroll'),
+            'пустой день: рамки прокрутки нет — таблицы нет вовсе'
         );
 
         $escaped = self::screen(
@@ -606,6 +645,42 @@ final class DayScreenChecks
             9,
             substr_count($calendarHtml, '<tr'),
             'календарь: две строки навигации (годы и месяцы), дни недели, пять недель и переход по дням'
+        );
+    }
+
+    /**
+     * Оформление узкого экрана — вторая половина решения 111. Одно правило живёт в двух файлах:
+     * разметка даёт таблице рамку прокрутки (div.table_scroll), оформление — ей прокрутку вбок
+     * и узкие отступы страницы. Такое расхождение молчаливо: разметка и оформление сверяются
+     * порознь и расходятся незаметно (урок решения 109). Поэтому вторая половина читается здесь
+     * текстом оформления, а разметку проверяет markup() тем же прогоном.
+     *
+     * Объявления рамки берутся из её собственного правила, а не из всего файла: порядок слов
+     * в правиле и соседи по файлу проверке безразличны. Прокрутка и отступы обязаны лежать
+     * внутри @media — на широком экране таблица дня стоит как в v2, и это тоже проверяется.
+     */
+    private static function style(CheckRunner $runner): void
+    {
+        $runner->group('Экран дня: оформление узкого экрана');
+
+        $path = dirname(__DIR__, 2) . '/assets/main.css';
+        $css = is_file($path) ? (string) file_get_contents($path) : '';
+        $rules = (string) preg_replace('/\s+/', '', $css);
+
+        $found = [];
+        $frame = preg_match('/\.table_scroll\{([^}]*)\}/', $rules, $found) === 1 ? (string) ($found[1] ?? '') : '';
+
+        $runner->assertTrue(
+            str_contains($frame, 'clear:both') && str_contains($frame, 'overflow-x:auto'),
+            'оформление: рамка таблицы дня встаёт под календарём и прокручивается вбок'
+        );
+
+        $narrowAt = strpos($rules, '@media(max-width:40em){');
+        $paddingAt = strpos($rules, '.wrap{padding:0.4cm5px}');
+
+        $runner->assertTrue(
+            $narrowAt !== false && $paddingAt !== false && $paddingAt > $narrowAt,
+            'оформление: прокрутка и отступы 5px объявлены только на узком экране — широкая страница остаётся как в v2'
         );
     }
 
@@ -1107,14 +1182,25 @@ final class DayScreenChecks
         $rest = $count % 100;
 
         if ($rest >= 10 && $rest < 20) {
-            return $count . ' ' . $many;
+            return self::words($count, $many);
         }
 
         return match ($rest % 10) {
-            1 => $count . ' ' . $one,
-            2, 3, 4 => $count . ' ' . $few,
-            default => $count . ' ' . $many,
+            1 => self::words($count, $one),
+            2, 3, 4 => self::words($count, $few),
+            default => self::words($count, $many),
         };
+    }
+
+    /**
+     * Число со словом: «5 часов». Промежуток между ними неразрывный (решение 111), а между
+     * часами и минутами — обычный, поэтому переносимый промежуток у значения один, и стоит он
+     * посередине. Правило записано здесь заново, а не взято из Format::minutes: проверка,
+     * зовущая Format, повторила бы его ответ и осталась бы зелёной при ошибке в нём.
+     */
+    private static function words(int $count, string $word): string
+    {
+        return $count . self::NUMBER_WORD . $word;
     }
 
     private static function points(float $value): string
