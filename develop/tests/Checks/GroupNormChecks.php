@@ -4,31 +4,29 @@ declare(strict_types=1);
 namespace App\Tests\Checks;
 
 use App\Domain\Group\GroupNorm;
-use App\Http\Controller\SettingsGroupController;
 use App\Infrastructure\Database\GroupRepository;
-use App\Support\View\View;
 use App\Tests\Support\CheckRunner;
 use PDO;
 use Throwable;
 
 /**
- * Экран «Группа» — норма оплаты своей группы (architecture.md §5 и §16).
+ * Норма оплаты группы: правило и запись (architecture.md §5, §16 и решение 110).
  *
- * Проверка сторожит три вещи, и ни одна из них не про вёрстку ради вёрстки:
+ * Проверка сторожит две вещи, и ни одна из них не про вёрстку ради вёрстки:
  *
  *   - **правило нормы.** Разбор поля, предел и запрет нуля живут в `GroupNorm`, и проверяются они
  *     без базы: правило — это не данные, а решение, и оно должно быть верным и там, где копии нет.
  *     Отдельно проверяется то, ради чего правило и писано: пустое поле — это «нормы нет» (`NULL`),
  *     а ноль нормой не принимается вовсе, потому что «не платят» и «нормы нет» — одно состояние
  *     (§9, решение 81);
- *   - **разметка.** Собранная настоящим видом из тех же данных, что отдаёт контроллер: заголовок,
- *     поле нормы, кнопка, и — не менее важно — то, чего на экране **нет**: полей для трёх имён
- *     группы, кнопки «снять норму» (норму снимают пустым полем), полей музыкантов. Плюс слова,
- *     которые человек обязан увидеть: что нормой считаются только дни без своей нормы и что смена
- *     нормы уже записанные дни не пересчитывает;
  *   - **запись.** Норма пишется отдельным действием (`GroupRepository::saveNorm`) и не трогает
  *     ни имён группы, ни норм других групп: чужие строки копии проверка только читает
  *     (решение 71).
+ *
+ * Разметки здесь нет и не будет: раздел нормы стоит внизу экрана «Управление группой» (решение 110),
+ * и собранную разметку сторожит `UserAdminChecks` — там же, где и разметку остального экрана.
+ * Держать её ещё и здесь значило бы завести одно правило в двух файлах: разошедшиеся копии молчат,
+ * а расходятся они тихо (§12).
  *
  * Своя группа у проверки одна и выдуманная: под её именем в копии ничего нет, а если вдруг есть —
  * проверка молчит, а не переименовывает чужое (то же решение 71). Уборка — в `finally`:
@@ -50,19 +48,11 @@ final class GroupNormChecks
      */
     private const MINE = [self::GROUP, self::LATIN, self::IRM];
 
-    /** Отметка формы: у выдуманной страницы своя, настоящая здесь не нужна. */
-    private const CSRF = 'отметка-проверки';
-
     /** Норма, которой проверяется запись: дробная — в базе колонка FLOAT, и 450,50 — такая же норма, как 450. */
     private const NORM = 450.5;
 
     /** Норма для случая «такой группы нет»: заведомо не наша. */
     private const ORPHAN_NORM = 620.0;
-
-    /**
-     * Имя группы для выдуманной разметки: с базой оно не связано.
-     */
-    private const SHOWN = 'Скрипка';
 
     /** Случаи на базе — одним списком: он же уходит в пропуски там, где копии нет. */
     private const BASE_CASES = [
@@ -75,18 +65,15 @@ final class GroupNormChecks
 
     public static function run(CheckRunner $runner, ?PDO $pdo): void
     {
-        // Правило и разметка базы не требуют: их беды — это беды правила и шаблона.
+        // Правило базы не требует: его беды — это беды самого правила.
         self::attempt($runner, 'Правило нормы оплаты', static function () use ($runner): void {
             self::rule($runner);
-        });
-        self::attempt($runner, 'Разметка экрана «Группа»', static function () use ($runner): void {
-            self::markup($runner);
         });
 
         if ($pdo === null) {
             // Страница /_tests должна открываться и там, где копии нет: случаи на базе честно
             // помечаются пропущенными, а не делают вид, что прошли.
-            $runner->group('Экран «Группа»: случаи на базе');
+            $runner->group('Норма оплаты группы: случаи на базе');
 
             foreach (self::BASE_CASES as $case) {
                 $runner->skip($case, 'нет соединения с базой: проверяется там, где доступна копия vh42745_1');
@@ -98,7 +85,7 @@ final class GroupNormChecks
         try {
             self::base($runner, $pdo);
         } catch (Throwable $e) {
-            $runner->group('Экран «Группа»: случаи на базе');
+            $runner->group('Норма оплаты группы: случаи на базе');
             $runner->fail('Случаи на базе', 'не проверено: ' . $e->getMessage());
         }
     }
@@ -114,7 +101,7 @@ final class GroupNormChecks
      */
     private static function rule(CheckRunner $runner): void
     {
-        $runner->group('Экран «Группа»: правило нормы');
+        $runner->group('Норма оплаты группы: правило нормы');
 
         $runner->assertTrue(GroupNorm::isEmpty(''), 'Пустое поле — это «нормы нет», а не ошибка');
         $runner->assertTrue(GroupNorm::isEmpty('   '), 'И одни пробелы — тоже пустое поле');
@@ -148,125 +135,6 @@ final class GroupNormChecks
         $runner->assertSame('450.5', GroupNorm::machine(450.5), 'Дробная — точкой: так её принимает поле ввода');
     }
 
-    // ─── Разметка ───────────────────────────────────────────────────────────────
-
-    /**
-     * Разметка экрана: поле нормы, слово о ней и то, чего на экране быть не должно.
-     */
-    private static function markup(CheckRunner $runner): void
-    {
-        $runner->group('Экран «Группа»: разметка');
-
-        // Адрес в данных — путь без базового пути: базовый путь приписывает шаблон (`url($address)`),
-        // а ожидание складывается из него же. Иначе под шлюзом разработки путь удваивается.
-        $address = '/settings/group';
-        $html = self::html(
-            self::invented(self::NORM),
-            $address,
-            'Норма оплаты группы «' . self::SHOWN . '» — 450,5 ₽/час.',
-            [],
-            true
-        );
-
-        $runner->assertTrue(
-            str_contains($html, '<span class="h">Группа «' . self::SHOWN . '»</span>'),
-            'Заголовок называет группу'
-        );
-        $runner->assertTrue(
-            str_contains($html, '<form method="post" action="' . url($address) . '">'),
-            'Форма отправляется на этот же адрес'
-        );
-        $runner->assertTrue(
-            str_contains($html, '<input name="_csrf" type="hidden" value="' . self::CSRF . '">'),
-            'Форма приходит с отметкой страницы: без неё запрос не разбирается (§10)'
-        );
-        $runner->assertTrue(str_contains($html, 'name="norm"'), 'В форме есть поле нормы');
-        $runner->assertTrue(
-            str_contains($html, 'value="450.5"'),
-            'Норма печатается в поле точкой: это машинная запись поля ввода'
-        );
-        $runner->assertTrue(
-            str_contains($html, '450,5 ₽/час'),
-            'А рядом — словами, запятой и со знаком рубля: это запись для чтения'
-        );
-        $runner->assertTrue(str_contains($html, 'value="save"'), 'Кнопка сохранения названа словом «save»');
-
-        // Чего на экране нет и почему: имена группы — дело «Техобслуживания» (решение 76),
-        // норму снимают пустым полем, музыканты живут на своём экране.
-        $runner->assertTrue(!str_contains($html, 'name="russian"'), 'Имён группы экран не правит');
-        $runner->assertTrue(!str_contains($html, 'name="latin"'), 'И латиницы тоже');
-        $runner->assertTrue(!str_contains($html, 'name="irm"'), 'И «Ирм» тоже: это дело экрана «Группы»');
-        $runner->assertTrue(
-            !str_contains($html, 'value="remove"'),
-            'Кнопки «снять норму» нет: норму снимают пустым полем — двух дорог к одному действию не заводится'
-        );
-        $runner->assertTrue(!str_contains($html, 'name="surname"'), 'Музыкантов экран не трогает');
-        $runner->assertTrue(!str_contains($html, 'name="admin"'), 'И прав не выдаёт');
-
-        // Слова, без которых экран был бы загадкой: какие дни считает норма и что она не делает.
-        $runner->assertTrue(
-            str_contains($html, 'нет своей'),
-            'Сказано, что нормой считаются только дни без своей нормы'
-        );
-        $runner->assertTrue(
-            str_contains($html, 'не пересчитывает'),
-            'И что уже записанные дни смена нормы не пересчитывает'
-        );
-        $runner->assertTrue(
-            str_contains($html, 'Пустое поле значит'),
-            'Пустое поле объяснено словами, а не оставлено на догадку'
-        );
-        $runner->assertTrue(
-            str_contains($html, 'Ноль не принимается'),
-            'И про ноль сказано: чтобы у группы не было нормы, поле оставляют пустым'
-        );
-        $runner->assertTrue(
-            str_contains($html, (string) GroupNorm::MAX),
-            'Предел нормы назван числом, а не словом «много»'
-        );
-
-        // Три имени — для сведения: без них человек не увидит, о какой группе читает.
-        foreach ([self::SHOWN, 'скрипок'] as $name) {
-            $runner->assertTrue(str_contains($html, $name), 'Имя группы «' . $name . '» показано для сведения');
-        }
-
-        // Группа без нормы: «нормы нет» словами и пустое поле.
-        $without = self::html(self::invented(null), $address, null, [], false);
-
-        $runner->assertTrue(str_contains($without, 'нормы нет'), 'Группа без нормы говорит «нормы нет»');
-        $runner->assertTrue(
-            str_contains($without, 'name="norm" type="text" size="10" value=""'),
-            'И поле её пустое: так норму и снимают'
-        );
-        $runner->assertTrue(
-            !str_contains($without, 'href="' . url('/settings/groups') . '"'),
-            'Без «Техобслуживания» ссылки на список групп нет: половина ссылок в никуда — не меню'
-        );
-        $runner->assertTrue(
-            str_contains($without, 'Техобслуживание'),
-            'Но сказано, чьё это дело и где имена правятся'
-        );
-        $runner->assertTrue(
-            str_contains(
-                self::html(self::invented(null), $address, null, [], true),
-                'href="' . url('/settings/groups') . '"'
-            ),
-            'А с «Техобслуживанием» ссылка на экран групп есть'
-        );
-
-        // Слово о прошлом действии и отказ — на экране, а не только в сессии.
-        $withWords = self::html(
-            self::invented(null),
-            $address,
-            'Норма оплаты группы «' . self::SHOWN . '» снята.',
-            ['беда'],
-            true
-        );
-
-        $runner->assertTrue(str_contains($withWords, 'снята.'), 'Слово о прошлом действии видно');
-        $runner->assertTrue(str_contains($withWords, 'беда'), 'И отказ виден');
-    }
-
     // ─── Случаи на базе ─────────────────────────────────────────────────────────
 
     /**
@@ -284,7 +152,7 @@ final class GroupNormChecks
         $stranger = self::stranger($groups);
 
         if ($stranger !== null) {
-            $runner->group('Экран «Группа»: случаи на базе');
+            $runner->group('Норма оплаты группы: случаи на базе');
             $runner->skip(
                 'Норма группы',
                 'под выдуманным именем уже стоит группа «' . $stranger . '»: это не наша строка,'
@@ -298,7 +166,7 @@ final class GroupNormChecks
         self::clear($pdo);
 
         if (!$groups->add(self::GROUP, self::LATIN, self::IRM)) {
-            $runner->group('Экран «Группа»: случаи на базе');
+            $runner->group('Норма оплаты группы: случаи на базе');
             $runner->skip('Норма группы', 'выдуманная группа не завелась: имя занято');
 
             return;
@@ -333,18 +201,21 @@ final class GroupNormChecks
      */
     private static function fresh(CheckRunner $runner, GroupRepository $groups): void
     {
-        $runner->group('Экран «Группа»: норма и запись');
+        $runner->group('Норма оплаты группы: норма и запись');
 
-        $row = $groups->byRussian(self::GROUP);
+        $row = self::row($runner, $groups);
 
-        $runner->assertTrue($row !== null, 'Выдуманная группа заведена');
+        if ($row === null) {
+            return;
+        }
+
         $runner->assertNull(
-            $row['НормаОплаты'] ?? null,
+            $row['НормаОплаты'],
             'Новая группа заводится без нормы: NULL, а не ноль (§9, решение 81)'
         );
         $runner->assertSame(
             '',
-            GroupNorm::machine($row['НормаОплаты'] ?? null),
+            GroupNorm::machine($row['НормаОплаты']),
             'И в поле такая норма печатается пустой строкой'
         );
     }
@@ -354,17 +225,21 @@ final class GroupNormChecks
      */
     private static function written(CheckRunner $runner, GroupRepository $groups, PDO $pdo): void
     {
-        $runner->group('Экран «Группа»: норма и запись');
+        $runner->group('Норма оплаты группы: норма и запись');
 
         $runner->assertTrue($groups->saveNorm(self::GROUP, self::NORM), 'Норма записывается');
 
-        $row = $groups->byRussian(self::GROUP);
+        $row = self::row($runner, $groups);
 
-        $runner->assertSame(self::NORM, $row['НормаОплаты'] ?? null, 'Норма читается обратно тем же числом: 450,50');
+        if ($row === null) {
+            return;
+        }
+
+        $runner->assertSame(self::NORM, $row['НормаОплаты'], 'Норма читается обратно тем же числом: 450,50');
         $runner->assertSame(self::NORM, self::inBase($pdo), 'И в базе она лежит числом, а не строкой');
         $runner->assertSame(
             '450.5',
-            GroupNorm::machine($row['НормаОплаты'] ?? null),
+            GroupNorm::machine($row['НормаОплаты']),
             'В поле норма печатается точкой: так её принимает браузер'
         );
     }
@@ -374,13 +249,17 @@ final class GroupNormChecks
      */
     private static function untouched(CheckRunner $runner, GroupRepository $groups, string $foreign): void
     {
-        $runner->group('Экран «Группа»: норма и запись');
+        $runner->group('Норма оплаты группы: норма и запись');
 
-        $row = $groups->byRussian(self::GROUP);
+        $row = self::row($runner, $groups);
 
-        $runner->assertSame(self::GROUP, $row['Инструмент'] ?? null, 'Русское имя группы не тронуто');
-        $runner->assertSame(self::LATIN, $row['Instrument'] ?? null, 'Латиница не тронута: норму пишут отдельным действием');
-        $runner->assertSame(self::IRM, $row['Ирм'] ?? null, 'И «Ирм» не тронут');
+        if ($row === null) {
+            return;
+        }
+
+        $runner->assertSame(self::GROUP, $row['Инструмент'], 'Русское имя группы не тронуто');
+        $runner->assertSame(self::LATIN, $row['Instrument'], 'Латиница не тронута: норму пишут отдельным действием');
+        $runner->assertSame(self::IRM, $row['Ирм'], 'И «Ирм» не тронут');
         $runner->assertSame(
             $foreign,
             self::norms($groups),
@@ -393,17 +272,18 @@ final class GroupNormChecks
      */
     private static function cleared(CheckRunner $runner, GroupRepository $groups, PDO $pdo): void
     {
-        $runner->group('Экран «Группа»: норма и запись');
+        $runner->group('Норма оплаты группы: норма и запись');
 
         $runner->assertTrue($groups->saveNorm(self::GROUP, null), 'Норму можно снять: пустое поле — это «нормы нет»');
         $runner->assertNull(
             self::inBase($pdo),
             'Снятая норма — NULL, а не ноль: «нормы нет» и «за работу не платят» — разные вещи'
         );
-        $runner->assertNull(
-            $groups->byRussian(self::GROUP)['НормаОплаты'] ?? null,
-            'И слой читает её так же: пусто'
-        );
+        $row = self::row($runner, $groups);
+
+        if ($row !== null) {
+            $runner->assertNull($row['НормаОплаты'], 'И слой читает её так же: пусто');
+        }
     }
 
     /**
@@ -411,7 +291,7 @@ final class GroupNormChecks
      */
     private static function orphan(CheckRunner $runner, GroupRepository $groups): void
     {
-        $runner->group('Экран «Группа»: норма и запись');
+        $runner->group('Норма оплаты группы: норма и запись');
 
         $runner->assertSame(
             false,
@@ -428,46 +308,26 @@ final class GroupNormChecks
     // ─── Помощники ──────────────────────────────────────────────────────────────
 
     /**
-     * Разметка экрана, собранная настоящим видом из тех же данных, что отдаёт контроллер.
+     * Строка выдуманной группы; `null` значит «её не прочитать» — и тогда случай дальше не идёт.
      *
-     * Адрес подаётся снаружи, а не собирается видом: он приходит из адреса страницы вместе
-     * с группой (решение 83), путём без базового пути, — тот же, какой отдал бы контроллер.
-     * Базовый путь приписывает шаблон, и в ожидании он тоже один (решение 46).
+     * Отдельным помощником, а не `assertTrue($row !== null)`: проверка значения разбору типов
+     * ничего не говорит, и после неё `$row` для него — та же возможная пустота, а `?? null`
+     * на ключе, который в строке есть, — уже не осторожность, а шум. И он же прячет беду:
+     * «не прочиталось» выглядело бы как обычное значение, и случай зеленел бы на пустоте.
      *
-     * @param array{Инструмент: string, Instrument: string, Ирм: string, НормаОплаты: float|null} $group
-     * @param list<string> $errors
+     * @return array{Инструмент: string, Instrument: string, Ирм: string, НормаОплаты: float|null}|null
      */
-    private static function html(
-        array $group,
-        string $address,
-        ?string $flash,
-        array $errors,
-        bool $canRename,
-    ): string {
-        $view = new View(dirname(__DIR__, 2) . '/views', 'layout.php', []);
-
-        return $view->renderPartial('settings/group.php', SettingsGroupController::screenData(
-            $group,
-            $address,
-            $flash,
-            $errors,
-            $canRename,
-        ) + ['csrf' => self::CSRF]);
-    }
-
-    /**
-     * Выдуманная группа: три имени как в базе и норма, какая нужна случаю.
-     *
-     * @return array{Инструмент: string, Instrument: string, Ирм: string, НормаОплаты: float|null}
-     */
-    private static function invented(?float $norm): array
+    private static function row(CheckRunner $runner, GroupRepository $groups): ?array
     {
-        return [
-            'Инструмент' => self::SHOWN,
-            'Instrument' => self::SHOWN,
-            'Ирм' => 'скрипок',
-            'НормаОплаты' => $norm,
-        ];
+        $row = $groups->byRussian(self::GROUP);
+
+        if ($row === null) {
+            $runner->fail('Норма группы', 'выдуманная группа не читается обратно: случай не выполнен');
+
+            return null;
+        }
+
+        return $row;
     }
 
     /**

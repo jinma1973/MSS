@@ -5,7 +5,9 @@ namespace App\Http\Controller;
 
 use App\Domain\Auth\Rights;
 use App\Domain\Auth\User;
+use App\Domain\Group\GroupNorm;
 use App\Infrastructure\Database\Connection;
+use App\Infrastructure\Database\GroupRepository;
 use App\Infrastructure\Database\MusicianRepository;
 use App\Infrastructure\Database\SqlLog;
 use App\Infrastructure\Database\UserRepository;
@@ -13,12 +15,14 @@ use App\Support\Config\Config;
 use App\Support\Security\Csrf;
 use App\Support\Security\PasswordHash;
 use App\Support\Session\Flash;
+use App\Support\View\Format;
 use App\Support\View\View;
 use PDO;
 use PDOException;
 
 /**
- * Экран «Музыканты»: список группы и карточка человека (§5 и §16, решения 83, 84, 86 и 87).
+ * Экран «Музыканты»: список группы, норма оплаты и карточка человека
+ * (§5 и §16, решения 83, 84, 86, 87 и 110).
  *
  * Это первый административный экран и замена сразу трёх страниц v2: `edit_group.php` (в v2 падала
  * с `ArgumentCountError`), `set_pwd.php` (в ней был зашит один музыкант) и `setallpwds.php`
@@ -48,8 +52,13 @@ use PDOException;
  *     словом в сессии (`Flash`) после перенаправления (303): в самом перенаправлении он бы не уехал,
  *     а в адресе остался бы в истории браузера. Ключ поиска (`ПарольПоиск`) не печатается вообще —
  *     для пароля из шести знаков он перебирается, и его место только в запросе (§10, решения 57 и 64);
- *   - **не трогает норму оплаты и имена группы**: норма — это `/settings/group`, три имени группы
- *     (включая латиницу в адресах) — `/settings/groups`.
+ *   - **правит норму оплаты группы — внизу страницы** (решение 110). Норма — деньги группы,
+ *     а эта страница и есть страница группы, поэтому раздел переехал сюда с отдельного экрана
+ *     «Моя группа», которого больше нет: два экрана об одной группе различались одним полем.
+ *     Пишется норма по-прежнему отдельным действием (`GroupRepository::saveNorm`, решение 71),
+ *     поэтому описка в норме не переименует группу;
+ *   - **не трогает трёх имён группы**: русское имя, латиница и «Ирм» правятся на экране «Группы»,
+ *     и правит их «Техобслуживание» (решение 76).
  *
  * Ответ на любое действие — перенаправление на **тот же** адрес (Post/Redirect/Get, как у сохранения
  * дня): обновление страницы не должно повторять действие, а оно здесь пишущее. «Тот же» — значит
@@ -68,6 +77,21 @@ final class SettingsUsersController
      * Адрес экрана: группы в нём нет — она приписывается, когда страница её называет (решение 83).
      */
     private const ADDRESS = '/settings/users';
+
+    /** В поле нормы не число: ставка за час — это число рублей. */
+    private const NOT_A_NUMBER = 'Не сохранено: норма оплаты — число рублей за час, например 450 или 450,50.';
+
+    /**
+     * Число в поле есть, но нормой быть не может: ноль или слишком много.
+     *
+     * Слово говорит и то, как поступить вместо нуля: пустое поле. Молчаливая замена нуля
+     * на «нормы нет» была бы хуже ошибки — человек не узнал бы, что его ввод понят иначе.
+     */
+    private const OUT_OF_RANGE = 'Не сохранено: норма оплаты — больше нуля и не больше ' . GroupNorm::MAX
+        . ' рублей за час. Чтобы у группы не было нормы, оставьте поле пустым.';
+
+    /** Группы, о которой страница, в базе уже нет: её переименовали или убрали — страница устарела. */
+    private const GROUP_GONE = 'Ничего не сделано: такой группы уже нет. Обновите страницу.';
 
     /**
      * Сколько раз пробовать выдать пароль, если ключ поиска занят: столько же, сколько в консольном
@@ -138,8 +162,10 @@ final class SettingsUsersController
     }
 
     /**
-     * Действие над строкой: POST /settings/users и POST /settings/users/{группа}. Адрес один,
-     * действия различаются именем нажатой кнопки — отдельного адреса на каждую кнопку нет (§5).
+     * Действия экрана: POST /settings/users и POST /settings/users/{группа}. Адрес один, а дел
+     * у него четыре — завести человека, убрать его, выдать пароль и записать норму оплаты группы
+     * (решение 110), — и различаются они именем нажатой кнопки: отдельного адреса на каждую
+     * кнопку нет (§5).
      *
      * @param array<string, string> $params
      */
@@ -164,6 +190,7 @@ final class SettingsUsersController
         $group = $this->page();
         $pdo = Connection::create((array) $this->config->get('db', []), $this->sqlLog);
         $musicians = new MusicianRepository($pdo);
+        $groups = new GroupRepository($pdo);
 
         if ((string) ($_POST['action'] ?? '') === 'password') {
             // Пароль — единственное действие списка, которое может не дойти до слова: у кого пароль
@@ -177,11 +204,12 @@ final class SettingsUsersController
             $word = match ((string) ($_POST['action'] ?? '')) {
                 'add' => $this->add($musicians, $group),
                 'remove' => $this->forget($musicians, $group),
+                'norm' => $this->storeNorm($groups, $group),
                 default => self::NO_ACTION,
             };
         } catch (PDOException $e) {
             // Наружу — слово, в журнал — подробность: пути и имена таблиц человеку не показываем.
-            error_log(sprintf('[suzm] запись в «Музыканты»: %s %s', $e->getCode(), $e->getMessage()));
+            error_log(sprintf('[suzm] запись со страницы группы: %s %s', $e->getCode(), $e->getMessage()));
 
             $word = (string) $e->getCode() === self::TRUNCATED ? self::TOO_LONG : self::REFUSED;
         }
@@ -317,16 +345,23 @@ final class SettingsUsersController
      * нарисованный с ним, показывает в его строке слово «пароль уже задан» и две кнопки вместо одной
      * (решение 89). Пустой `ask` — обычный список; так же выглядит список и после выдачи.
      *
+     * `norm` — норма оплаты группы, о которой страница: раздел нормы стоит внизу этой же страницы
+     * (решение 110). Число одно, а уезжает в шаблон в двух видах, как у всякой нормы: `norm` —
+     * для поля ввода (точкой, как её принимает браузер), `normValue` — для чтения словами
+     * (`Format::rate`: запятой и со знаком рубля). Поле правят, а строку «Сейчас» читают. `null` —
+     * это «нормы нет», и это не ноль: ноль в норме запрещён вовсе (решение 81).
+     *
      * @param list<array{Фамилия: string, Имя: string, Отчество: string, Статус: string, Учёт: int,
      *                   Email: string, Телефон: string, Просмотр: int, Изменение: int,
      *                   Администрирование: int, Техобслуживание: int, ПросмотрЧужой: int,
      *                   ИзменениеЧужой: int, АдминистрированиеЧужой: int, ПарольЗадан: bool}> $rows
+     * @param float|null $norm норма группы, или null — «нормы нет»
      * @param list<string> $errors
      * @param array{Фамилия: string, Имя: string} $me
      * @param array{Фамилия: string, Имя: string}|null $ask
      *
      * @return array{title: string, group: string, address: string, rows: list<array<string, mixed>>,
-     *                flash: string|null, errors: list<string>,
+     *                norm: string, normValue: float|null, flash: string|null, errors: list<string>,
      *                me: array{Фамилия: string, Имя: string},
      *                ask: array{Фамилия: string, Имя: string}|null}
      */
@@ -334,6 +369,7 @@ final class SettingsUsersController
         string $group,
         string $address,
         array $rows,
+        ?float $norm,
         ?string $flash,
         array $errors,
         array $me,
@@ -344,6 +380,8 @@ final class SettingsUsersController
             'group' => $group,
             'address' => $address,
             'rows' => $rows,
+            'norm' => GroupNorm::machine($norm),
+            'normValue' => $norm,
             'flash' => $flash,
             'errors' => $errors,
             'me' => $me,
@@ -422,6 +460,49 @@ final class SettingsUsersController
             Rights::EDIT_OTHER => isset($_POST['edit_other']) ? 1 : 0,
             Rights::ADMIN_OTHER => isset($_POST['admin_other']) ? 1 : 0,
         ];
+    }
+
+    /**
+     * Записать норму оплаты группы — то же, что делал экран «Моя группа» (решение 110).
+     *
+     * Разбор поля — не здесь, а в `GroupNorm`: правило одно на форму и на случай в прогоне,
+     * и второй его копии в контроллере нет. Здесь только слова о том, что из этого вышло.
+     *
+     * Группа — та, о которой страница, а не своя: форма уходит по адресу страницы, поэтому норма
+     * о чужой группе не ляжет в свою (решение 83). Пишется она отдельным действием, и это не
+     * придирка: `GroupRepository::saveNorm` трогает одну колонку, и описка в норме группу
+     * не переименует (решение 71).
+     */
+    private function storeNorm(GroupRepository $groups, string $group): string
+    {
+        $text = trim((string) ($_POST['norm'] ?? ''));
+        $norm = null;
+
+        if (!GroupNorm::isEmpty($text)) {
+            $number = GroupNorm::number($text);
+
+            if ($number === null) {
+                return self::NOT_A_NUMBER;
+            }
+
+            if (!GroupNorm::allowed($number)) {
+                return self::OUT_OF_RANGE;
+            }
+
+            $norm = $number;
+        }
+
+        if (!$groups->saveNorm($group, $norm)) {
+            return self::GROUP_GONE;
+        }
+
+        if ($norm === null) {
+            return 'Норма оплаты группы «' . $group . '» снята: у группы её больше нет. Дни, у которых'
+                . ' есть своя норма, это не меняет — их считает она.';
+        }
+
+        return 'Норма оплаты группы «' . $group . '» — ' . Format::rate($norm) . ' ₽/час. Так считаются'
+            . ' дни без своей нормы; уже записанные дни со своей нормой она не пересчитывает.';
     }
 
     /**
@@ -623,6 +704,10 @@ final class SettingsUsersController
      * `ask` не пуст, когда список отвечает на нажатие «Новый пароль» у человека, у которого
      * пароль уже есть: тогда его строка показывает вопрос и две кнопки (решение 89).
      *
+     * Норма группы читается тем же чтением группы, что и у экрана «Группы»: второй такой запрос
+     * разошёлся бы с первым молча. Группы может уже не быть — тогда нормы и подавно нет, и раздел
+     * внизу скажет «нормы нет», а запись откажет словом «такой группы уже нет».
+     *
      * @param list<string> $errors
      * @param array{Фамилия: string, Имя: string}|null $ask
      */
@@ -639,11 +724,14 @@ final class SettingsUsersController
         $group = $this->page();
         $pdo = Connection::create((array) $this->config->get('db', []), $this->sqlLog);
         $musicians = new MusicianRepository($pdo);
+        $normRow = (new GroupRepository($pdo))->byRussian($group);
+        $norm = $normRow === null ? null : $normRow['НормаОплаты'];
 
         $this->view->render('settings/users.php', self::screenData(
             $group,
             $this->address(),
             $musicians->forAdmin($group),
+            $norm,
             Flash::take(),
             $errors,
             ['Фамилия' => $user->surname(), 'Имя' => $user->name()],

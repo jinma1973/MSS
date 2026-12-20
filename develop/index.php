@@ -14,7 +14,6 @@ use App\Http\Controller\DayController;
 use App\Http\Controller\HealthController;
 use App\Http\Controller\HomeController;
 use App\Http\Controller\LoginController;
-use App\Http\Controller\SettingsGroupController;
 use App\Http\Controller\SettingsGroupsController;
 use App\Http\Controller\SettingsMaintenanceController;
 use App\Http\Controller\SettingsParamsController;
@@ -217,7 +216,8 @@ $router->get('/statistics/{group}/{date}', [$stats, 'show'], Rights::VIEW, Menu:
 // как список: без группы значит «своя» (решение 83). Шаблон списка складывает её из адреса
 // страницы и ключа человека, поэтому у списка без группы и карточка без группы; а маршрут знал
 // только карточку с группой, и «Изменить» в своём списке вёл в 404 (решение 109). Список
-// правит только состав и пароль — добавить, убрать, выдать пароль; всё остальное правится
+// правит состав и пароль — добавить, убрать, выдать пароль, — а внизу его страницы ещё и норму
+// оплаты группы, переехавшую сюда с экрана «Моя группа» (решение 110); всё остальное правится
 // на карточке — сохранить и сохранить права (решения 86 и 88). И там, и здесь действия различаются
 // именем нажатой кнопки, и отдельного адреса на каждую кнопку нет. Ответ на действие —
 // перенаправление сюда же (303), поэтому кнопка "обновить" не повторяет запись.
@@ -239,15 +239,13 @@ $groups = new SettingsGroupsController($config, $view, $sqlLog);
 $router->get('/settings/groups', [$groups, 'index'], Rights::SERVICE, Menu::GROUPS);
 $router->post('/settings/groups', [$groups, 'action'], Rights::SERVICE, Menu::GROUPS);
 
-// Норма оплаты группы (§5 и §16). Право — «Администрирование», как у музыкантов, и группа тоже
-// в адресе (решение 83): без неё — своя, с нею — названная, и это уже чужая группа для того, у кого
-// есть «АдминистрированиеЧужой». Это второе «своё» право этапа: администратор альтов в виолончелях
-// никто. Экран новый — в v2 норму правили в базе руками.
-$groupSettings = new SettingsGroupController($config, $view, $sqlLog);
-$router->get('/settings/group', [$groupSettings, 'index'], Rights::ADMIN, Menu::GROUP);
-$router->post('/settings/group', [$groupSettings, 'action'], Rights::ADMIN, Menu::GROUP);
-$router->get('/settings/group/{group}', [$groupSettings, 'index'], Rights::ADMIN, Menu::GROUP);
-$router->post('/settings/group/{group}', [$groupSettings, 'action'], Rights::ADMIN, Menu::GROUP);
+// Отдельного экрана «Моя группа» больше нет (решение 110): норма оплаты группы переехала вниз
+// страницы «Управление группой» — она про ту же группу, о которой та страница, а два экрана
+// об одной группе различались одним полем. Поэтому адресов `/settings/group` и
+// `/settings/group/{группа}` здесь и нет: страницы у них нет, и отвечает на них 404, как
+// на всякий незнакомый адрес (§5, ответ заказчика 18.12.2026). Право «Администрирование»
+// никуда не делось — им по-прежнему закрыты `/settings/users`, только теперь это одно право
+// на одну страницу, а не на две.
 
 // Техобслуживание: закрыть и открыть базу (§5 и §16). Экран системный, а не групповой:
 // переключатель один на всю базу, поэтому группы в адресе у него нет и быть не может, а право —

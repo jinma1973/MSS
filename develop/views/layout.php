@@ -116,7 +116,6 @@ $pageLatin = is_string($pageLatin ?? null) ? $pageLatin : '';
 $calendarUrl = is_string($calendarUrl ?? null) ? $calendarUrl : '';
 $statsUrl = is_string($statsUrl ?? null) ? $statsUrl : '';
 $inGroup = $pageLatin === '' ? '' : '/' . rawurlencode($pageLatin);
-$ownGroup = $pageGroup === $user->group();
 ?>
 <?php
 // Пункт меню — ссылка или, если под ним стоит эта страница, просто слова: ссылка не ведёт на свою
@@ -131,15 +130,15 @@ $ownGroup = $pageGroup === $user->group();
 // не нашлась): там и там пункт не ссылка. Пустая ссылка вела бы на ту же страницу, а такой разметки
 // быть не должно (решение 102).
 //
-// Подпись пункта — не то же самое, что его имя: пункт «Группа» зовётся «Моя группа» или
-// «Группа «альты»», смотря о чьей группе страница (решение 87). Поэтому имя и подпись — разные
-// доводы: по имени пункт опознаётся, подписью подписывается.
+// Имя пункта — то же слово, что стоит у экрана (`Menu`), и другого слова у пункта нет. Пункт,
+// который звался по-разному — «Моя группа» или «Группа «альты»» (решение 87), — убран вместе
+// с экраном «Моя группа» (решение 110).
 //
 // Разделитель « | » и жирный текущий пункт — из v2 (class='menu', .menu_active): меню там было
 // строкой текста с разделителями, а текущий экран стоял в нём не ссылкой, а жирными словами.
 $currentMenu = is_string($currentMenu ?? null) ? $currentMenu : '';
-$item = static function (string $address, string $name, ?string $label = null) use ($currentMenu): string {
-    $text = e($label ?? $name);
+$item = static function (string $address, string $name) use ($currentMenu): string {
+    $text = e($name);
 
     if ($name === $currentMenu) {
         return '<span class="menu_active">' . $text . '</span>';
@@ -156,19 +155,17 @@ $items = [
 ];
 
 if ($user->covers(Rights::VIEW, $pageGroup)) {
-    // Адрес у пункта может быть и пустым (группа не нашлась) — тогда он печатается словами;
-    // правило это у обоих пунктов одно: оба ведут на экраны одной и той же группы страницы.
+    // Адрес у пункта может быть и пустым (группа не нашлась) — тогда он печатается словами.
     $items[] = $item($calendarUrl, Menu::DAY);
     $items[] = $item($statsUrl, Menu::STATS);
 }
 
 if ($user->covers(Rights::ADMIN, $pageGroup)) {
+    // Пункт один, потому что и экран теперь один: список группы, карточка человека и норма
+    // оплаты живут на одной странице, а пункт «Моя группа» убран вместе с её экраном
+    // (решение 110). Адрес у пункта — с группой страницы: чужая группа открывается тому,
+    // у кого есть «АдминистрированиеЧужой» (решение 84).
     $items[] = $item('/settings/users' . $inGroup, Menu::USERS);
-    $items[] = $item(
-        '/settings/group' . $inGroup,
-        Menu::GROUP,
-        $ownGroup ? 'Моя группа' : 'Группа «' . $pageGroup . '»'
-    );
 }
 
 if ($user->can(Rights::SERVICE)) {

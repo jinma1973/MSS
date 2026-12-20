@@ -28,8 +28,9 @@
                              HealthController (диагностика `/_health`), TestsController, DayController (экран дня),
                              SumController (сумма за период: три вида), StatsController (экран
                              статистики: уровень, столбцы, клетки, итоги), LoginController (вход
-                             и выход), SettingsUsersController («Музыканты группы»),
-                             SettingsGroupsController («Группы»), SettingsGroupController («Группа»),
+                             и выход), SettingsUsersController («Музыканты группы»: список, карточка человека
+                             и норма оплаты внизу — решение 110),
+                             SettingsGroupsController («Группы»),
                              SettingsMaintenanceController («Техобслуживание»: переключатель базы),
                              SettingsParamsController («Параметры»: настройки-правила)
       Http/Middleware/       DevGateway — шлюз разработки; AuthGate — право маршрута и охват
@@ -76,8 +77,9 @@
       day/                   экран дня: show.php (день), calendar.php (месяц), edit.php (форма правки)
       sum/                   экран суммы: show.php (таблица, дни и часы, слова), diagram.php (картинка)
       statistics/            экран статистики: show.php (блоки столбцов, клетки, итоги)
-      settings/              users.php — «Музыканты группы», card.php — карточка человека (старшие
-                             права), groups.php — «Группы», group.php — «Группа»,
+      settings/              users.php — «Музыканты группы» (норма оплаты внизу, решение 110),
+                             card.php — карточка человека (старшие
+                             права), groups.php — «Группы»,
                              maintenance.php — «Техобслуживание», params.php — «Параметры»
       errors/                отказ 403, «не найдено» 404, ошибка 500
       gateway/               шлюз разработки: form.php, denied.php, not-configured.php
@@ -97,9 +99,10 @@
                              месяца, состояние дня, календарь в базе), GroupChecks, MetaChecks,
                              SettingsChecks, HealthChecks (диагностика: разметка, отказ соединения,
                              реквизиты базы, что ушло со страницы, живая база копии), AuthChecks
-                             (вход, права, сессия), UserAdminChecks («Музыканты группы»),
-                             GroupAdminChecks («Группы»), GroupNormChecks («Группа»: правило
-                             нормы без базы, разметка, запись нормы), MaintenanceChecks
+                             (вход, права, сессия), UserAdminChecks («Музыканты группы»: разметка
+                             списка и раздела нормы — решение 110), GroupAdminChecks («Группы»),
+                             GroupNormChecks (норма оплаты группы: правило нормы без базы и запись
+                             нормы), MaintenanceChecks
                              («Техобслуживание»: разметка обеих сторон переключателя, запись
                              и возврат состояния), ParamsChecks («Параметры»: разбор значений
                              и решение о записи без базы, разметка трёх групп, набор полей формы

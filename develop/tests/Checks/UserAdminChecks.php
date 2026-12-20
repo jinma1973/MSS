@@ -4,11 +4,13 @@ declare(strict_types=1);
 namespace App\Tests\Checks;
 
 use App\Domain\Auth\Rights;
+use App\Domain\Group\GroupNorm;
 use App\Http\Controller\SettingsUsersController;
 use App\Infrastructure\Database\GroupRepository;
 use App\Infrastructure\Database\MusicianRepository;
 use App\Support\Router\Router;
 use App\Support\Security\PasswordHash;
+use App\Support\View\Format;
 use App\Support\View\View;
 use App\Tests\Support\CheckRunner;
 use PDO;
@@ -28,10 +30,13 @@ use Throwable;
  *     есть только у неё (решение 89); и что признак пароля — слово «задан», а не сам пароль.
  *     Карточка человека проверяется там же: что она правит ФИО, контакты, «Учёт» и два младших
  *     права, что «Статус» полем не стала (решение 91), а пять старших прав правятся второй формой
- *     и только у держателя «Техобслуживания» (решения 84 и 86);
+ *     и только у держателя «Техобслуживания» (решения 84 и 86). Внизу страницы — раздел нормы
+ *     оплаты группы, переехавший сюда с убранного экрана «Моя группа» (решение 110): его место
+ *     и его слова сторожит случай «Норма оплаты»;
  *   - **адреса** сверяются с таблицей маршрутов из `index.php`: всякий адрес, который экран
  *     печатает, назван маршрутом — иначе нажатие ведёт в 404, как и вышло у «Изменить» в списке
- *     своей группы (решение 109);
+ *     своей группы (решение 109). Здесь же — обратная сверка: адресов убранного экрана
+ *     «Моя группа» в таблице больше нет, и спрашивается это у того же `Router` (решение 110);
  *   - **чтение и запись** проверяются на живой базе выдуманными строками: три человека с
  *     выдуманной фамилией, которых проверка заводит и убирает сама (решение 70).
  *
@@ -76,6 +81,12 @@ final class UserAdminChecks
     /** Имя группы для выдуманной разметки: с базой оно не связано. */
     private const GROUP = 'Альт';
 
+    /**
+     * Норма выдуманной группы для разметки: дробная — так на странице видны оба вида записи,
+     * точкой в поле ввода и запятой со знаком рубля в строке о норме.
+     */
+    private const NORM = 450.5;
+
     /** Имена выдуманных людей: у каждого своя беда в строке. */
     private const WITH_PASSWORD = 'Авксентий';   // пароль задан, в группе администратор
     private const WITHOUT_PASSWORD = 'Авдей';    // пароль пустой строкой, техобслуживание
@@ -92,6 +103,7 @@ final class UserAdminChecks
         try {
             self::markup($runner);
             self::card($runner);
+            self::norm($runner);
         } catch (Throwable $e) {
             // Разметка не зависит ни от базы, ни от настроек: сломаться здесь может только шаблон.
             $runner->group('Экран «Музыканты»: разметка');
@@ -405,6 +417,74 @@ final class UserAdminChecks
     }
 
     /**
+     * Раздел нормы оплаты — тот, что стоит внизу экрана «Управление группой» (решение 110).
+     *
+     * Проверяется и то, что в разделе есть, и то, где он стоит: «внизу страницы» — не украшение,
+     * а само решение. Раздел нормы переехал сюда с отдельного экрана «Моя группа», потому что
+     * норма — деньги группы, а эта страница и есть её страница. Место раздела поэтому и спрашивается:
+     * кнопка нормы стоит под списком людей и заведением человека, а не рядом с ними.
+     *
+     * Слова здесь проверяются по опорным оборотам, а не целиком: слова про дни без своей нормы
+     * и про пустое поле — то, ради чего раздел написан; они обязаны быть на странице, а не только
+     * в записке. Число же берётся у того же `Format`, что и в шаблоне: случай сторожит, что шаблон
+     * печатает норму для чтения именно им, а не своим `number_format`.
+     */
+    private static function norm(CheckRunner $runner): void
+    {
+        $runner->group('Экран «Музыканты»: норма оплаты');
+
+        $address = '/settings/users/' . rawurlencode(self::GROUP);
+        $me = ['Фамилия' => 'Иванов', 'Имя' => 'Иван'];
+        $html = self::html(self::markupRows(), null, [], $me, $address, null, self::NORM);
+
+        $runner->assertTrue(str_contains($html, '<h2>Норма оплаты</h2>'), 'Раздел нормы назван заголовком');
+        $runner->assertTrue(str_contains($html, 'name="norm"'), 'И есть поле нормы');
+        $runner->assertTrue(
+            str_contains($html, 'value="' . GroupNorm::machine(self::NORM) . '"'),
+            'В поле норма стоит точкой — так его принимает браузер: ' . GroupNorm::machine(self::NORM)
+        );
+        $runner->assertTrue(
+            str_contains($html, Format::rate(self::NORM) . ' ₽/час'),
+            'А строкой выше — записью для чтения: ' . Format::rate(self::NORM) . ' ₽/час'
+        );
+        $runner->assertTrue(
+            str_contains($html, 'name="action" value="norm"'),
+            'Кнопка названа словом «norm»: адрес у неё тот же, что у прочих дел страницы (§5)'
+        );
+
+        // «Внизу» — это место, а не слово в записке: кнопка нормы стоит после заведения человека.
+        $at = strpos($html, 'name="action" value="norm"');
+        $add = strpos($html, 'name="action" value="add"');
+
+        $runner->assertTrue(
+            $at !== false && $add !== false && $add < $at,
+            'Раздел нормы стоит под списком и заведением человека: он внизу страницы'
+        );
+
+        // Слова, без которых раздел был бы загадкой, и то, чего на странице быть не должно.
+        $runner->assertTrue(str_contains($html, 'нет своей'), 'Сказано, какие дни считает норма группы');
+        $runner->assertTrue(str_contains($html, 'не пересчитывает'), 'И что уже записанные дни она не пересчитывает');
+        $runner->assertTrue(str_contains($html, 'Пустое поле значит'), 'И что значит пустое поле');
+        $runner->assertTrue(
+            str_contains($html, (string) GroupNorm::MAX),
+            'Предел нормы назван числом: ' . GroupNorm::MAX
+        );
+        $runner->assertTrue(
+            !str_contains($html, 'Моя группа'),
+            'И ни слова про убранный экран: норма живёт здесь, а не там (решение 110)'
+        );
+
+        // Группа без нормы: слова «нормы нет» и пустое поле — так норму и снимают (решение 81).
+        $without = self::html(self::markupRows(), null, [], $me, $address);
+
+        $runner->assertTrue(str_contains($without, 'нормы нет'), 'Группа без нормы говорит «нормы нет»');
+        $runner->assertTrue(
+            str_contains($without, 'name="norm" type="text" size="10" value=""'),
+            'И поле её пустое: пустое поле и есть «нормы нет»'
+        );
+    }
+
+    /**
      * Адреса, которые печатает экран, названы маршрутами — иначе нажатие ведёт в 404.
      *
      * Случай заведён после того, как заказчик нажал «Изменить» в списке своей группы и получил
@@ -425,6 +505,10 @@ final class UserAdminChecks
      * Дальше она складывается в настоящий `Router`, и спрашивается у него то же, что спросит
      * запрос. Своего разбора шаблонов здесь нет нарочно: второй список адресов разошёлся бы
      * с первым молча — ровно так, как разошлись шаблон и маршрут.
+     *
+     * Обратная сверка — про убранное: адресов экрана «Моя группа» в таблице больше нет (решение 110).
+     * Спрашивается это у того же `Router`, а не у текста файла: поиск слова «settings/group» нашёл бы
+     * и «/settings/groups», а это другой экран (§5).
      */
     private static function routes(CheckRunner $runner): void
     {
@@ -460,6 +544,14 @@ final class UserAdminChecks
         // Порог нарочно с запасом: он говорит только о том, что разбор нашёл живой файл, а не
         // пустоту. Иначе проверка ниже молча зеленела бы на любом `index.php`.
         $runner->assertTrue($named >= 20, 'таблица маршрутов прочитана из index.php: маршрутов ' . $named);
+
+        // Адресов убранного экрана — «Моя группа» — в таблице нет (решение 110): страницы у них
+        // нет, и отвечает на них 404, как на всякий незнакомый адрес. Спрашивается это у `Router`,
+        // а не у текста файла: поиск слова «settings/group» нашёл бы и «/settings/groups».
+        foreach (['/settings/group', '/settings/group/' . rawurlencode('alt')] as $gone) {
+            $runner->assertNull($router->match('GET', $gone), 'Убранный адрес не назван маршрутом: ' . $gone);
+            $runner->assertNull($router->match('POST', $gone), 'И формы по нему никуда не уходят: ' . $gone);
+        }
 
         // Адреса — те же, что складывает шаблон: адрес страницы и он же плюс ключ человека
         // (`rawurlencode`, §13). Страниц две — своя группа и названная, — и карточка зовётся так же,
@@ -621,6 +713,7 @@ final class UserAdminChecks
      * @param array{Фамилия: string, Имя: string} $me
      * @param array{Фамилия: string, Имя: string}|null $ask человек, у которого пароль уже есть
      *     и которого экран переспрашивает: его строка показывает вопрос и две кнопки (решение 89)
+     * @param float|null $norm норма группы страницы; `null` значит «нормы нет» (решение 81)
      */
     private static function html(
         array $rows,
@@ -629,6 +722,7 @@ final class UserAdminChecks
         array $me,
         string $address,
         ?array $ask = null,
+        ?float $norm = null,
     ): string {
         $view = new View(dirname(__DIR__, 2) . '/views', 'layout.php', []);
 
@@ -636,6 +730,7 @@ final class UserAdminChecks
             self::GROUP,
             $address,
             $rows,
+            $norm,
             $flash,
             $errors,
             $me,
