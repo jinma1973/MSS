@@ -266,7 +266,7 @@ final class DayScreenChecks
             'строка вне учёта: баллы не считаются, и это написано словами'
         );
         $runner->assertSame(
-            '1 час',
+            self::words(1, 'час'),
             $table[1]['Время'],
             'строка вне учёта время показывает: «не учитывается в среднем» — не «не работал»'
         );
@@ -668,7 +668,11 @@ final class DayScreenChecks
         $rules = (string) preg_replace('/\s+/', '', $css);
 
         $found = [];
-        $frame = preg_match('/\.table_scroll\{([^}]*)\}/', $rules, $found) === 1 ? (string) ($found[1] ?? '') : '';
+        $frame = '';
+
+        if (preg_match('/\.table_scroll\{([^}]*)\}/', $rules, $found) === 1) {
+            $frame = $found[1];
+        }
 
         $runner->assertTrue(
             str_contains($frame, 'clear:both') && str_contains($frame, 'overflow-x:auto'),
