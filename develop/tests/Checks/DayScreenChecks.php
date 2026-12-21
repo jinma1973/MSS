@@ -416,6 +416,32 @@ final class DayScreenChecks
         $runner->assertSame('another_month', $outside['КлассКлетки'], 'клетка хвоста соседнего месяца — «another_month»');
         $runner->assertSame(null, $outside['Подпись'], 'дата вне учёта подписи не получает');
 
+        // Будущая дата — та же приглушённая клетка, что и дата до начала учёта (решение 113),
+        // а у даты соседнего месяца она светлее: класс один, различает их оформление.
+        $future = self::cell($data, '2026-12-11');
+        $runner->assertSame('out_of_range_date', $future['Класс'], 'будущая дата: клетка приглушена');
+        $runner->assertSame('out_of_range_date', $future['КлассСсылки'], 'будущая дата: класс стоит и на ссылке');
+        $runner->assertSame('', $future['КлассКлетки'], 'будущая дата своего месяца — без класса соседнего месяца');
+        $runner->assertSame(null, $future['Подпись'], 'будущая дата подписи не получает');
+
+        $tail = self::cell($data, '2027-01-03');
+        $runner->assertSame(
+            'another_month',
+            $tail['КлассКлетки'],
+            'будущая дата соседнего месяца — клетка «another_month»'
+        );
+        $runner->assertSame(
+            'out_of_range_date',
+            $tail['КлассСсылки'],
+            'и класс у неё тот же приглушённый: светлее её делает оформление'
+        );
+        $runner->assertSame(
+            'out_of_range_date',
+            $tail['Класс'],
+            'и клетка приглушена тем же классом — светлее её делает оформление соседнего месяца'
+        );
+        $runner->assertSame(null, $tail['Подпись'], 'будущая дата соседнего месяца подписи тоже не получает');
+
         $runner->assertSame(
             'selected day_paid',
             self::cell($data, '2026-12-08')['КлассКлетки'],
@@ -696,6 +722,21 @@ final class DayScreenChecks
             $runner->assertTrue(
                 $narrowAt !== false && $at !== false && $at > $narrowAt,
                 'оформление: ' . $rule . ' — только узкий экран, широкая страница остаётся как в v2'
+            );
+        }
+
+        // Краски приглушённой даты (решение 113): приглушение — это класс, а цвет классу даёт
+        // оформление. Обе краски взяты у v2, и обе стоят на месте — иначе приглушённая клетка
+        // вышла бы чёрной, а заметить это было бы нечем: разметка класс печатает верный.
+        foreach (
+            [
+                'a.out_of_range_date{color:#A0A000}',
+                '.another_month a.out_of_range_date{color:#E0E000}',
+            ] as $color
+        ) {
+            $runner->assertTrue(
+                str_contains($rules, $color),
+                'оформление: краска приглушённой даты на месте — ' . $color
             );
         }
     }
@@ -1118,6 +1159,11 @@ final class DayScreenChecks
         }
 
         if ($firstDate !== null && $date < $firstDate) {
+            return 'out_of_range';
+        }
+
+        // Будущая дата — та же приглушённая клетка, что и дата до начала учёта (решение 113).
+        if ($date > $today) {
             return 'out_of_range';
         }
 
