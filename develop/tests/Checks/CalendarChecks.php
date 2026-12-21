@@ -214,7 +214,7 @@ final class CalendarChecks
         $runner->assertSame(
             DayState::NO_DATA,
             DayState::of(false, null, '2026-11-29', $today, $threshold, $firstDate),
-            'на день ближе к сегодняшнему — уже «Данных нет»'
+            'на день ближе к сегодняшнему — уже «Нет данных»'
         );
         $runner->assertSame(
             DayState::DAY_OFF,
@@ -224,13 +224,13 @@ final class CalendarChecks
         $runner->assertSame(
             DayState::NO_DATA,
             DayState::of(false, null, $today, $today, $threshold, $firstDate),
-            'сегодняшний пустой день — «Данных нет»: день ещё не прошёл'
+            'сегодняшний пустой день — «Нет данных»: день ещё не прошёл'
         );
 
         $runner->assertSame('Выходной день', DayState::label(DayState::DAY_OFF), 'подпись выходного дня в календаре');
-        $runner->assertSame('Данных нет', DayState::label(DayState::NO_DATA), 'подпись «данных нет» в календаре');
+        $runner->assertSame('Нет данных', DayState::label(DayState::NO_DATA), 'подпись «данных нет» в календаре');
         $runner->assertSame('Выходной день', DayState::screenLabel(DayState::DAY_OFF), 'выходной день — слово и на экране дня');
-        $runner->assertSame('Данных нет', DayState::screenLabel(DayState::NO_DATA), '«данных нет» — слово и на экране дня');
+        $runner->assertSame('Нет данных', DayState::screenLabel(DayState::NO_DATA), '«данных нет» — слово и на экране дня');
 
         // Будущая дата без записей — «вне учёта», тем же приглушённым классом, что и дата до начала
         // учёта: так красил v2, и это решение 113. День с записями остаётся рабочим и в будущем.
@@ -247,9 +247,9 @@ final class CalendarChecks
             'класс будущей даты — тот же оливковый, что у даты до начала учёта'
         );
         $runner->assertSame(
-            'Данных нет',
+            'Нет данных',
             DayState::screenLabel($future),
-            'на экране дня будущая дата читается как «Данных нет»'
+            'на экране дня будущая дата читается как «Нет данных»'
         );
         $runner->assertSame(
             DayState::PAID,
@@ -266,13 +266,13 @@ final class CalendarChecks
         $runner->assertSame(DayState::OUT_OF_RANGE, $before, 'дата раньше первой даты группы — «вне учёта»');
         $runner->assertNull(DayState::label($before), 'в клетке календаря такая дата подписи не получает');
         $runner->assertSame('out_of_range_date', DayState::cssClass($before), 'класс приглушённой даты — как в v2');
-        $runner->assertSame('Данных нет', DayState::screenLabel($before), 'на экране дня та же дата читается как «Данных нет»');
+        $runner->assertSame('Нет данных', DayState::screenLabel($before), 'на экране дня та же дата читается как «Нет данных»');
 
         // Группа без дней: границ учёта нет, поэтому «вне учёта» не наступает ни для одной даты.
         $runner->assertSame(
             DayState::NO_DATA,
             DayState::of(false, null, '2018-08-26', '2018-08-27', 5, null),
-            'у группы без дней свежая дата — «Данных нет», а не «вне учёта»'
+            'у группы без дней свежая дата — «Нет данных», а не «вне учёта»'
         );
         $runner->assertSame(
             DayState::DAY_OFF,

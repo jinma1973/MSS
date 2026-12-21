@@ -84,8 +84,8 @@ final class DayScreenChecks
     /** Слова состояний на экране дня — записаны здесь заново, а не взяты из DayState. */
     private const WORDS = [
         'day_off' => 'Выходной день',
-        'no_data' => 'Данных нет',
-        'out_of_range' => 'Данных нет',
+        'no_data' => 'Нет данных',
+        'out_of_range' => 'Нет данных',
     ];
 
     /** Классы слова о состоянии: у даты вне учёта он свой, и на абзаце это «данных нет». */
@@ -109,7 +109,7 @@ final class DayScreenChecks
         'paid' => 'Рабочий день',
         'working' => 'Рабочий день',
         'day_off' => 'Выходной день',
-        'no_data' => 'Данных нет',
+        'no_data' => 'Нет данных',
         'out_of_range' => null,
     ];
 
@@ -313,7 +313,7 @@ final class DayScreenChecks
 
         // Пустой день: слова о состоянии и их классы.
         $fresh = self::screen([], '2026-12-06');
-        $runner->assertSame('Данных нет', $fresh['stateWord'], 'пустой свежий день: «Данных нет»');
+        $runner->assertSame('Нет данных', $fresh['stateWord'], 'пустой свежий день: «Нет данных»');
         $runner->assertSame('no_data', $fresh['wordClass'], 'пустой свежий день: слово классом no_data');
         $runner->assertSame(false, $fresh['paid'], 'пустой день: нормы нет, день не оплачен');
 
@@ -327,9 +327,9 @@ final class DayScreenChecks
 
         $beforeFirst = self::screen([], '2026-11-30', null, [], null, '2026-12-01');
         $runner->assertSame(
-            'Данных нет',
+            'Нет данных',
             $beforeFirst['stateWord'],
-            'дата раньше первой даты группы: на экране дня — «Данных нет»'
+            'дата раньше первой даты группы: на экране дня — «Нет данных»'
         );
         $runner->assertSame('no_data', $beforeFirst['wordClass'], 'дата вне учёта: слово классом no_data');
 
