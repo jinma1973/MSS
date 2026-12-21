@@ -691,7 +691,13 @@ final class DayScreenChecks
 
         $path = dirname(__DIR__, 2) . '/assets/main.css';
         $css = is_file($path) ? (string) file_get_contents($path) : '';
-        $rules = (string) preg_replace('/\s+/', '', $css);
+
+        // Пробелы вокруг знаков и скобок уходят, а между словами остаются одним пробелом:
+        // правило читается здесь почти так же, как записано в файле. Вырезать все пробелы
+        // нельзя — потомок склеился бы с родителем (`.another_month a.out_of_range_date`
+        // стало бы `.another_montha.out_of_range_date`), и проверка искала бы в оформлении
+        // то, чего там не бывает: на этом первая редакция случая с краской и покраснела.
+        $rules = (string) preg_replace('/\s*([{};:,()])\s*/', '$1', (string) preg_replace('/\s+/', ' ', $css));
 
         $found = [];
         $frame = '';
@@ -710,10 +716,10 @@ final class DayScreenChecks
         // счётчик сессии и календарь (решение 112): выровненному вправо на телефоне места нет.
         $narrowAt = strpos($rules, '@media(max-width:40em){');
         $inside = [
-            '.wrap{padding:0.4cm5px}',
+            '.wrap{padding:0.4cm 5px}',
             '.calendar{float:none}',
-            '.user.session{float:none;display:block}',
-            '.sql_log{margin:0.4cm5px}',
+            '.user .session{float:none;display:block}',
+            '.sql_log{margin:0.4cm 5px}',
         ];
 
         foreach ($inside as $rule) {
@@ -728,6 +734,8 @@ final class DayScreenChecks
         // Краски приглушённой даты (решение 113): приглушение — это класс, а цвет классу даёт
         // оформление. Обе краски взяты у v2, и обе стоят на месте — иначе приглушённая клетка
         // вышла бы чёрной, а заметить это было бы нечем: разметка класс печатает верный.
+        // Вторая запись — потомок, и она держится на пробеле между родителем и потомком:
+        // отсюда и правило чтения оформления выше.
         foreach (
             [
                 'a.out_of_range_date{color:#A0A000}',
