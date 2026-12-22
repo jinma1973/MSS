@@ -271,12 +271,14 @@
 
     // The lists of the bottom row are copied from a row of the form: the words of the hours and
     // the minutes stand in the page, and the script invents no words of its own. The fullest list
-    // is taken, because a row of full 24 hours carries the single zero word.
+    // is taken, because a row of full 24 hours carries the single zero word. The first option is
+    // the name of the list itself, and the copies lose the choice of the row they came from.
     function list(hint, name) {
         var select = document.createElement('select');
         var option = document.createElement('option');
         var source = null;
         var candidate;
+        var copy;
         var i;
 
         option.appendChild(document.createTextNode(hint));
@@ -293,9 +295,21 @@
 
         if (source !== null) {
             for (i = 0; i < source.options.length; i++) {
-                select.appendChild(source.options[i].cloneNode(true));
+                copy = source.options[i].cloneNode(true);
+                // The copy carries the choice of the row it was taken from: 'selected' stands in the
+                // markup on the value of that row, and the browser would pick it here as well. Both
+                // halves are cleared - the attribute and the choice itself, for a clone brings both.
+                copy.removeAttribute('selected');
+                copy.selected = false;
+                select.appendChild(copy);
             }
         }
+
+        // The name of the list is what the reader is to see before he picks anything: without this
+        // line the list opens on '0 hours' or on the zero word instead of on 'hours' and 'minutes'.
+        // v2 built these options afresh (edit_day.php) and had no choice to clear; here the words
+        // come from the markup, so the list is copied - and the choice has to be cleared by hand.
+        select.selectedIndex = 0;
 
         return select;
     }
