@@ -440,6 +440,14 @@ final class UserAdminChecks
 
         $runner->assertTrue(str_contains($html, '<h2>Норма оплаты</h2>'), 'Раздел нормы назван заголовком');
         $runner->assertTrue(str_contains($html, 'name="norm"'), 'И есть поле нормы');
+        // Поле и его размерность — одно целое: перенос между ними запрещён правилом .money
+        // в оформлении (решение 116). Само правило и его имя сверяются с разметкой формы правки
+        // дня — DayEditChecks: оформление одно на проект, и сторожить его врозь значило бы завести
+        // второй список имён.
+        $runner->assertTrue(
+            str_contains($html, '<span class="money"><input name="norm"'),
+            'И оно неразрывно со своей размерностью: «₽/час» не уезжает на другую строку'
+        );
         $runner->assertTrue(
             str_contains($html, 'value="' . GroupNorm::machine(self::NORM) . '"'),
             'В поле норма стоит точкой — так его принимает браузер: ' . GroupNorm::machine(self::NORM)

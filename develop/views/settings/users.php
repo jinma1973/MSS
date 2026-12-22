@@ -180,7 +180,8 @@ $card = $address . '/' . rawurlencode($row['Фамилия']) . '/' . rawurlenco
 
 <form method="post" action="<?= e(url($address)) ?>">
 <input name="_csrf" type="hidden" value="<?= e($csrf) ?>">
-<p>Норма оплаты <input name="norm" type="text" size="10" value="<?= e($norm) ?>"> ₽/час
+<?php // Поле нормы и её размерность — одно целое: перенос между ними запрещён правилом .money (решение 116) ?>
+<p>Норма оплаты <span class="money"><input name="norm" type="text" size="10" value="<?= e($norm) ?>"> ₽/час</span>
 <button type="submit" name="action" value="norm">Сохранить</button></p>
 <p class="note">Норма — ставка за час работы. Ею считаются дни, у которых <b>нет своей</b> нормы:
 если в дне норма записана, считается она, а не эта. Поэтому смена нормы группы не пересчитывает

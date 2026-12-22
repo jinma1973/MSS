@@ -31,7 +31,9 @@ use App\Support\View\Format;
  *
  * Слова в списках часов и минут — v2: «22 часа», «ровно», «5 минут» (их печатает Format). Заголовок
  * часов и минут — одна клетка «Время работы» на два столбца, как в v2, и знак рубля стоит справа
- * от значения оплаты в той же клетке (тоже v2). Заголовок страницы — словами v2: тот же, что
+ * от значения оплаты в той же клетке (тоже v2). Держит его запрет переноса — правило `.money`
+ * в оформлении, — а не неразрывный пробел: перенос разрешён на границе поля, до пробела, и пробел
+ * тут не помогал (решение 116). Заголовок страницы — словами v2: тот же, что
  * на экране дня, и рядом ссылка «отменить» (собирает его DayController).
  *
  * @var string $title
@@ -84,15 +86,17 @@ use App\Support\View\Format;
 <td><select name="r<?= (int) $index ?>_Статус" data-field="status"><?php foreach ($statuses as $status): ?><option value="<?= e($status) ?>"<?= $status === $row['Статус'] ? ' selected' : '' ?>><?= e($status) ?></option><?php endforeach; ?></select></td>
 <td><select name="r<?= (int) $index ?>_Часы" data-field="hours"><?php foreach ($row['ЧасыВарианты'] as $hours): ?><option value="<?= (int) $hours ?>"<?= $hours === $row['Часы'] ? ' selected' : '' ?>><?= e(Format::hoursWord((int) $hours)) ?></option><?php endforeach; ?></select></td>
 <td><select name="r<?= (int) $index ?>_Минуты" data-field="minutes"><?php foreach ($row['МинутыВарианты'] as $minutes): ?><option value="<?= (int) $minutes ?>"<?= $minutes === $row['Минуты'] ? ' selected' : '' ?>><?= e(Format::minutesWord((int) $minutes)) ?></option><?php endforeach; ?></select></td>
-<td><input name="r<?= (int) $index ?>_Оплата" type="number" min="0" max="99999" step="1" data-field="payment" value="<?= e($row['Оплата']) ?>">₽</td>
+<?php // Клетка запрещает перенос: знак рубля остаётся справа от значения (решение 116) ?>
+<td class="money"><input name="r<?= (int) $index ?>_Оплата" type="number" min="0" max="99999" step="1" data-field="payment" value="<?= e($row['Оплата']) ?>">₽</td>
 </tr>
 <?php endforeach; ?>
 </tbody>
 </table>
 </div>
 <?php // Размеры полей нормы и комментария — v2 (edit_day.php): у нормы их нет, у комментария 5 строк по 80 знаков ?>
-<?php // Промежуток перед размерностью неразрывный (решение 111): «₽/час» стоит справа от значения и на узком экране на другую строку не уезжает ?>
-<p>Норма оплаты: <input name="norm" type="number" min="0" max="99999" step="any" value="<?= e($norm) ?>">&nbsp;₽/час</p>
+<?php // Поле и размерность — одно целое: перенос между ними запрещён правилом .money (решение 116) ?>
+<?php // Неразрывный пробел здесь не помогает: перенос разрешён на границе поля, до пробела, а не по нему ?>
+<p>Норма оплаты: <span class="money"><input name="norm" type="number" min="0" max="99999" step="any" value="<?= e($norm) ?>"> ₽/час</span></p>
 <p>Комментарий:</p>
 <p><textarea name="comment" rows="5" cols="80"><?= e($comment) ?></textarea></p>
 <?php // Кнопка — слова v2 (edit_day.php) буквально: ими же отвечает и запись дня ?>
