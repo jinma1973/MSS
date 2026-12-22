@@ -1,64 +1,520 @@
 /*
- * Форма правки дня: при 24 часах поле минут обнуляется и блокируется (записка, §7).
+ * The day edit form: selection of rows and the shared hours, minutes and payment (section 7).
  *
- * Правило одно и то же на клиенте и на сервере: здесь оно оформлением, а на сервере — проверкой
- * (DayInput::isValidMinutes). Форма без этого скрипта всё равно рабочая: сервер отверг бы
- * «24 ч 30 мин» словами, но человек увидел бы ошибку только после сохранения — поэтому поле
- * блокируется сразу, как только выбраны полные сутки.
+ * The script repeats the v2 one (edit_day.php): it wires the form up and draws what the markup
+ * does not carry - the checkbox cell of every row, the "all" checkbox in the header and the
+ * bottom row with the common hours, minutes and payment. With the script off the form still
+ * works: what is left is an ordinary table of fields, so the reader sees a form and not an empty
+ * place. In v2 the row checkbox stood in the markup and the bottom row was drawn here; now both
+ * are drawn, because a checkbox on its own means nothing - selecting a row is about setting the
+ * selected rows something.
  *
- * Селекторы — по data-полям, а не по именам: имена полей форма получает только на шаге
- * сохранения (rows[N][...]), а этому скрипту имена не нужны вовсе.
+ * There is not one Russian letter here, and that is not a matter of taste. The server does not
+ * report the encoding of a .js file, and the phone guesses windows-1251 (architecture/01): a
+ * Russian word inside a selector would not match the UTF-8 attribute of the page, and the script
+ * would silently do nothing. So the words come from the markup: the bottom row takes them from
+ * data-word-*, and the lists of hours and minutes are copied from a row of the form, where the
+ * server printed them with their words (Format::hoursWord, Format::minutesWord).
+ *
+ * Every rule of the form lives in one place. Here it is refreshRow: "24 hours leave no minutes"
+ * and "a row whose status is not OK leaves with zero time and without payment". In v2 the first
+ * sat in the script and the second was split between the script and the markup. The server
+ * checks the same rules itself (DayInput, DayDraft::writeRows): the script is a convenience,
+ * and a form sent without it is still saved or refused by the rules, not by the script.
+ *
+ * The payment is copied to the selected rows one second after the last keystroke, as in v2:
+ * a sum is typed digit by digit, and rewriting every selected row after each digit is pointless.
  */
 (function () {
     'use strict';
 
     var MAX_HOURS = 24;
+    var PAYMENT_DELAY = 1000;
 
-    function syncRow(row) {
-        var hours = row.querySelector('[data-field="Часы"]');
-        var minutes = row.querySelector('[data-field="Минуты"]');
+    var table = document.getElementById('tbl');
 
-        if (!hours || !minutes) {
+    // The script belongs to the day edit form, and that form always has this table: there is
+    // nothing to select and nothing to fill in without it. The name is the v2 one ('tbl'), and
+    // DayEditChecks reads it in both files - the page and this one - so that they cannot drift
+    // apart (journal 109).
+    if (table === null) {
+        return;
+    }
+
+    var OK_STATUS = table.getAttribute('data-ok-status');
+    var rows = [];
+    var bottomRow = null;
+    var bottomHours = null;
+    var bottomMinutes = null;
+    var bottomPayment = null;
+    var selectAll = null;
+    var counter = null;
+    var paymentTimer = 0;
+
+    function word(name, fallback) {
+        var value = table.getAttribute('data-word-' + name);
+
+        return value === null ? fallback : value;
+    }
+
+    function field(row, name) {
+        return row.querySelector('[data-field="' + name + '"]');
+    }
+
+    function checkbox(row) {
+        return row.querySelector('input[type="checkbox"]');
+    }
+
+    function isIgnored(row) {
+        return row.classList.contains('ignore');
+    }
+
+    function isSelected(row) {
+        return row.getAttribute('data-selected') === '1';
+    }
+
+    // The status word is compared with the one the page printed (data-ok-status). If the page does
+    // not carry it, the rule is off and only the rule of the hours remains: to leave the fields
+    // alone is better than to zero the work of a whole group.
+    function isOk(row) {
+        var status = field(row, 'status');
+
+        return OK_STATUS === null || status === null || status.value === OK_STATUS;
+    }
+
+    function paint(row) {
+        row.classList.remove('selected');
+        row.classList.remove('selectedignore');
+
+        if (isSelected(row)) {
+            row.classList.add(isIgnored(row) ? 'selectedignore' : 'selected');
+        }
+    }
+
+    function count() {
+        var number = 0;
+        var i;
+
+        for (i = 0; i < rows.length; i++) {
+            if (isSelected(rows[i])) {
+                number++;
+            }
+        }
+
+        if (counter !== null) {
+            counter.nodeValue = ' - ' + number;
+        }
+
+        if (selectAll !== null) {
+            selectAll.checked = rows.length > 0 && number === rows.length;
+        }
+    }
+
+    function selectRow(row, on) {
+        var box = checkbox(row);
+
+        // A row of another status cannot be selected: its time is not entered by hand, it follows
+        // from the status. v2 did the same in select_row.
+        on = isOk(row) && on;
+        row.setAttribute('data-selected', on ? '1' : '0');
+
+        if (box !== null) {
+            box.checked = on;
+        }
+
+        paint(row);
+        count();
+    }
+
+    // The minutes of a row belong to its hours: 24 hours leave only the zero word, and that is how
+    // the server builds the lists (DayInput::minutesFor). The bottom row carries the fullest list,
+    // so a row whose hours changed takes its list from there - otherwise a row that had 24 hours
+    // would keep a single minute for the rest of the session.
+    function fillMinutes(row) {
+        var minutes = field(row, 'minutes');
+        var hours = field(row, 'hours');
+        var full;
+        var want;
+        var i;
+
+        if (minutes === null || hours === null || bottomMinutes === null
+            || bottomMinutes.options.length < 2) {
             return;
         }
 
-        var full = Number(hours.value) === MAX_HOURS;
+        full = Number(hours.value) === MAX_HOURS;
+        want = full ? '0' : minutes.value;
 
-        minutes.disabled = full;
+        while (minutes.firstChild !== null) {
+            minutes.removeChild(minutes.firstChild);
+        }
 
-        if (full) {
+        for (i = 1; i < bottomMinutes.options.length; i++) {
+            if (full && bottomMinutes.options[i].value !== '0') {
+                continue;
+            }
+
+            minutes.appendChild(bottomMinutes.options[i].cloneNode(true));
+        }
+
+        minutes.value = want;
+
+        if (minutes.value === '') {
             minutes.value = '0';
         }
     }
 
-    Array.prototype.forEach.call(document.querySelectorAll('[data-day-row]'), function (row) {
-        var hours = row.querySelector('[data-field="Часы"]');
+    function refreshRow(row) {
+        var hours = field(row, 'hours');
+        var minutes = field(row, 'minutes');
+        var payment = field(row, 'payment');
+        var box = checkbox(row);
+        var ok = isOk(row);
+        var full;
 
-        if (!hours) {
+        if (hours === null || minutes === null || payment === null) {
             return;
         }
 
-        hours.addEventListener('change', function () {
-            syncRow(row);
+        // A row of another status leaves with zero time and without payment: that is what v2
+        // wrote and what the server writes now (DayDraft::writeRows). To show hours in such a row
+        // is to promise something that is not going to be saved.
+        if (!ok) {
+            hours.value = '0';
+            payment.value = '';
+        }
+
+        full = Number(hours.value) === MAX_HOURS;
+
+        hours.disabled = !ok;
+        minutes.disabled = !ok || full;
+        payment.disabled = !ok;
+
+        if (box !== null) {
+            box.disabled = !ok;
+        }
+
+        fillMinutes(row);
+
+        if (!ok || full) {
+            minutes.value = '0';
+        }
+    }
+
+    // The same hours, minutes or payment go to every selected row: v2 did this in
+    // hours_set_handler, minutes_set_handler and payment_set.
+    function setSelected(name, value) {
+        var i;
+        var row;
+        var input;
+
+        for (i = 0; i < rows.length; i++) {
+            row = rows[i];
+
+            if (!isSelected(row)) {
+                continue;
+            }
+
+            input = field(row, name);
+
+            if (input !== null && !input.disabled) {
+                input.value = value;
+            }
+
+            refreshRow(row);
+        }
+    }
+
+    // On load v2 selected the rows that already have time; if no row has any, it selected all of
+    // them: a day that has not been filled in yet is filled in for the whole group at once.
+    function selectDefault() {
+        var any = false;
+        var i;
+        var row;
+        var hours;
+        var minutes;
+        var worked;
+
+        for (i = 0; i < rows.length; i++) {
+            hours = field(rows[i], 'hours');
+            minutes = field(rows[i], 'minutes');
+
+            if ((hours !== null && Number(hours.value) > 0)
+                || (minutes !== null && Number(minutes.value) > 0)) {
+                any = true;
+                break;
+            }
+        }
+
+        for (i = 0; i < rows.length; i++) {
+            row = rows[i];
+            hours = field(row, 'hours');
+            minutes = field(row, 'minutes');
+            worked = (hours !== null && Number(hours.value) > 0)
+                || (minutes !== null && Number(minutes.value) > 0);
+
+            selectRow(row, any ? worked : true);
+        }
+    }
+
+    // The words of the bottom row are pressed, not followed: a link on the page leads to the page
+    // (journal 102), and these three words are actions inside the form, not addresses. They are
+    // spans, and the page paints them like the links of v2 (.table_bottom span in main.css).
+    function pick(text, handler) {
+        var span = document.createElement('span');
+
+        span.appendChild(document.createTextNode(text));
+        span.addEventListener('click', handler);
+
+        return span;
+    }
+
+    // The lists of the bottom row are copied from a row of the form: the words of the hours and
+    // the minutes stand in the page, and the script invents no words of its own. The fullest list
+    // is taken, because a row of full 24 hours carries the single zero word.
+    function list(hint, name) {
+        var select = document.createElement('select');
+        var option = document.createElement('option');
+        var source = null;
+        var candidate;
+        var i;
+
+        option.appendChild(document.createTextNode(hint));
+        select.appendChild(option);
+
+        for (i = 0; i < rows.length; i++) {
+            candidate = field(rows[i], name);
+
+            if (candidate !== null
+                && (source === null || candidate.options.length > source.options.length)) {
+                source = candidate;
+            }
+        }
+
+        if (source !== null) {
+            for (i = 0; i < source.options.length; i++) {
+                select.appendChild(source.options[i].cloneNode(true));
+            }
+        }
+
+        return select;
+    }
+
+    function drawHeaderCheckbox() {
+        var head;
+        var cell;
+        var box;
+
+        if (table.tHead === null || table.tHead.rows.length === 0) {
+            return;
+        }
+
+        head = table.tHead.rows[0];
+        cell = document.createElement('td');
+        box = document.createElement('input');
+        box.type = 'checkbox';
+        box.addEventListener('change', function () {
+            selectAllRows(box.checked);
         });
 
-        syncRow(row);
-    });
+        cell.appendChild(box);
+        head.insertBefore(cell, head.firstChild);
+        selectAll = box;
+    }
 
-    /*
-     * Перед отправкой поля минут включаются обратно: выключенное поле в запрос не попадает,
-     * и строку с полными сутками сервер счёл бы неполной («не хватает полей»). Значение в таком
-     * поле уже ноль, а правило «при 24 часах минут нет» сервер проверит сам.
-     */
+    function selectAllRows(on) {
+        var i;
+
+        for (i = 0; i < rows.length; i++) {
+            selectRow(rows[i], on);
+        }
+    }
+
+    function selectNoRows() {
+        selectAllRows(false);
+    }
+
+    function invertRows() {
+        var i;
+
+        for (i = 0; i < rows.length; i++) {
+            selectRow(rows[i], !isSelected(rows[i]));
+        }
+    }
+
+    function applyBottomHours() {
+        var index = bottomHours.selectedIndex;
+        var value;
+
+        if (index === 0) {
+            return;
+        }
+
+        value = bottomHours.options[index].value;
+        setSelected('hours', value);
+        bottomHours.selectedIndex = 0;
+
+        // Full hours leave no minutes, and the bottom row says what the rows it has just filled
+        // say: right after 24 hours the list of minutes is of no use to anybody.
+        bottomMinutes.disabled = value === String(MAX_HOURS);
+
+        if (bottomMinutes.disabled) {
+            bottomMinutes.value = '0';
+        }
+    }
+
+    function applyBottomMinutes() {
+        var index = bottomMinutes.selectedIndex;
+
+        if (index === 0) {
+            return;
+        }
+
+        setSelected('minutes', bottomMinutes.options[index].value);
+        bottomMinutes.selectedIndex = 0;
+    }
+
+    function applyBottomPayment() {
+        setSelected('payment', bottomPayment.value);
+    }
+
+    function schedulePayment() {
+        if (paymentTimer !== 0) {
+            window.clearTimeout(paymentTimer);
+        }
+
+        paymentTimer = window.setTimeout(function () {
+            paymentTimer = 0;
+            applyBottomPayment();
+        }, PAYMENT_DELAY);
+    }
+
+    function drawBottomRow() {
+        var body = table.tBodies.length === 0 ? null : table.tBodies[0];
+        var words;
+        var cell;
+        var i;
+
+        if (body === null) {
+            return;
+        }
+
+        bottomRow = document.createElement('tr');
+        bottomRow.className = 'table_bottom';
+
+        words = document.createElement('td');
+        words.colSpan = 4;
+        words.appendChild(document.createTextNode(word('select', 'Select: ')));
+        words.appendChild(pick(word('all', 'all'), function () {
+            selectAllRows(true);
+        }));
+        words.appendChild(document.createTextNode(' | '));
+        words.appendChild(pick(word('none', 'none'), function () {
+            selectNoRows();
+        }));
+        words.appendChild(document.createTextNode(' | '));
+        words.appendChild(pick(word('invert', 'invert'), function () {
+            invertRows();
+        }));
+        counter = document.createTextNode(' - 0');
+        words.appendChild(counter);
+        bottomRow.appendChild(words);
+
+        bottomHours = list(word('hours', 'hours'), 'hours');
+        bottomHours.addEventListener('change', applyBottomHours);
+        cell = document.createElement('td');
+        cell.appendChild(bottomHours);
+        bottomRow.appendChild(cell);
+
+        bottomMinutes = list(word('minutes', 'minutes'), 'minutes');
+        bottomMinutes.addEventListener('change', applyBottomMinutes);
+        cell = document.createElement('td');
+        cell.appendChild(bottomMinutes);
+        bottomRow.appendChild(cell);
+
+        bottomPayment = document.createElement('input');
+        bottomPayment.type = 'number';
+        bottomPayment.min = '0';
+        bottomPayment.max = '99999';
+        bottomPayment.addEventListener('change', applyBottomPayment);
+        bottomPayment.addEventListener('input', schedulePayment);
+        cell = document.createElement('td');
+        cell.appendChild(bottomPayment);
+        cell.appendChild(document.createTextNode(word('ruble', 'RUB')));
+        bottomRow.appendChild(cell);
+
+        body.appendChild(bottomRow);
+
+        // The bottom row is drawn after the rows of the form, so now every row can take the full
+        // list of minutes from it.
+        for (i = 0; i < rows.length; i++) {
+            fillMinutes(rows[i]);
+        }
+    }
+
+    function wireRow(row) {
+        var cell = document.createElement('td');
+        var box = document.createElement('input');
+        var hours = field(row, 'hours');
+        var status = field(row, 'status');
+
+        box.type = 'checkbox';
+        box.addEventListener('change', function () {
+            selectRow(row, box.checked);
+        });
+
+        cell.appendChild(box);
+        row.insertBefore(cell, row.firstChild);
+
+        if (hours !== null) {
+            hours.addEventListener('change', function () {
+                refreshRow(row);
+            });
+        }
+
+        if (status !== null) {
+            status.addEventListener('change', function () {
+                refreshRow(row);
+            });
+        }
+
+        refreshRow(row);
+    }
+
+    function main() {
+        var found = table.querySelectorAll('[data-day-row]');
+        var i;
+
+        for (i = 0; i < found.length; i++) {
+            rows.push(found[i]);
+            wireRow(found[i]);
+        }
+
+        drawHeaderCheckbox();
+        drawBottomRow();
+        selectDefault();
+        count();
+    }
+
+    // Everything the script disabled is enabled again before the form goes away: a disabled field
+    // is not sent at all, and the server would call the row incomplete (DaySave). The values are
+    // already zero, and the rules - "24 hours leave no minutes", "a row of another status leaves
+    // with zero time" - are checked by the server itself (DayInput, DayDraft::writeRows).
     document.addEventListener('submit', function (event) {
         var form = event.target;
+        var disabled;
+        var i;
 
-        if (!form || typeof form.querySelectorAll !== 'function') {
+        if (form === null || typeof form.querySelectorAll !== 'function') {
             return;
         }
 
-        Array.prototype.forEach.call(form.querySelectorAll('[data-field="Минуты"]'), function (minutes) {
-            minutes.disabled = false;
-        });
+        disabled = form.querySelectorAll('select[disabled], input[disabled]');
+
+        for (i = 0; i < disabled.length; i++) {
+            disabled[i].disabled = false;
+        }
     });
+
+    main();
 })();

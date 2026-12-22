@@ -1,4 +1,7 @@
 <?php
+use App\Domain\Points\PointsFormula;
+use App\Support\View\Format;
+
 /**
  * Форма правки дня: записка, §4, §7 и §10.
  *
@@ -17,6 +20,20 @@
  * находке за нажатие. Строки при этом остаются с тем, что он написал: потерять набранное
  * из-за одной опечатки нельзя.
  *
+ * Таблица размечена так, как её ждёт `assets/day-edit.js`: имя `tbl`, у каждого поля — `data-field`
+ * латиницей, слова нижней строки — в `data-word-*`, слово статуса «ОК» — в `data-ok-status`.
+ * Латиница не для красоты: скрипт ASCII-только (architecture/01), и русское слово внутри селектора
+ * не совпало бы с разметкой — сервер не сообщает кодировку `.js`, телефон угадывает windows-1251,
+ * и скрипт молча ничего бы не сделал. Скрипт дорисовывает то, чего в разметке нет: клетку
+ * с галочкой и нижнюю строку с общими часами, минутами и оплатой. Без скрипта форма остаётся
+ * рабочей: это обычная таблица полей, и человек, у которого скрипт не работает, видит форму,
+ * а не пустое место.
+ *
+ * Слова в списках часов и минут — v2: «22 часа», «ровно», «5 минут» (их печатает Format). Заголовок
+ * часов и минут — одна клетка «Время работы» на два столбца, как в v2, и знак рубля стоит справа
+ * от значения оплаты в той же клетке (тоже v2). Заголовок страницы — словами v2: тот же, что
+ * на экране дня, и рядом ссылка «отменить» (собирает его DayController).
+ *
  * @var string $title
  * @var string $dayUrl
  * @var string|null $warning
@@ -28,7 +45,7 @@
  * @var list<string>|null $errors
  */
 ?>
-<p><span class="h"><?= e($title) ?></span></p>
+<p><span class="h"><?= e($title) ?></span> &mdash; <a href="<?= e($dayUrl) ?>">отменить</a></p>
 <?php if ($warning !== null): ?>
 <?php // Слово о дне вне окна — предупреждение, а не запрет: править всё равно можно ?>
 <p class="error"><?= e($warning) ?></p>
@@ -44,14 +61,17 @@
 <form method="post" action="<?= e($dayUrl) ?>">
 <?php // Токен против подделки запроса: без него запись отвергается, и это проверка, а не украшение ?>
 <input name="_csrf" type="hidden" value="<?= e($csrf) ?>">
-<table class="musicians">
+<?php // Рамка прокрутки — как у таблицы дня (решение 111): на телефоне таблица уезжает вбок сама ?>
+<div class="table_scroll">
+<?php // Слово статуса «ОК» уезжает в разметку затем, чтобы скрипт сравнивал словами, а не номерами ?>
+<?php // строк: порядок статусов задаёт таблица «Статусы», и скрипту знать его незачем ?>
+<table id="tbl" class="musicians" data-ok-status="<?= e(PointsFormula::WORKING_STATUS) ?>" data-word-select="Выделить: " data-word-all="Всех" data-word-none="Никого" data-word-invert="Инверсия" data-word-hours="часы" data-word-minutes="минуты" data-word-ruble="₽">
 <thead>
 <tr>
 <td>Фамилия</td>
 <td>Имя</td>
 <td>Статус</td>
-<td>Часы</td>
-<td>Минуты</td>
+<td colspan="2">Время работы</td>
 <td>Оплата</td>
 </tr>
 </thead>
@@ -61,16 +81,20 @@
 <tr data-day-row<?= $row['Класс'] === '' ? '' : ' class="' . e($row['Класс']) . '"' ?>>
 <td><?= e($row['Фамилия']) ?><input name="r<?= (int) $index ?>_Фамилия" type="hidden" value="<?= e($row['Фамилия']) ?>"></td>
 <td><?= e($row['Имя']) ?><input name="r<?= (int) $index ?>_Имя" type="hidden" value="<?= e($row['Имя']) ?>"></td>
-<td><select name="r<?= (int) $index ?>_Статус" data-field="Статус"><?php foreach ($statuses as $status): ?><option value="<?= e($status) ?>"<?= $status === $row['Статус'] ? ' selected' : '' ?>><?= e($status) ?></option><?php endforeach; ?></select></td>
-<td><select name="r<?= (int) $index ?>_Часы" data-field="Часы"><?php foreach ($row['ЧасыВарианты'] as $hours): ?><option value="<?= (int) $hours ?>"<?= $hours === $row['Часы'] ? ' selected' : '' ?>><?= (int) $hours ?></option><?php endforeach; ?></select></td>
-<td><select name="r<?= (int) $index ?>_Минуты" data-field="Минуты"><?php foreach ($row['МинутыВарианты'] as $minutes): ?><option value="<?= (int) $minutes ?>"<?= $minutes === $row['Минуты'] ? ' selected' : '' ?>><?= (int) $minutes ?></option><?php endforeach; ?></select></td>
-<td><input name="r<?= (int) $index ?>_Оплата" type="number" min="0" max="99999" step="1" data-field="Оплата" value="<?= e($row['Оплата']) ?>"></td>
+<td><select name="r<?= (int) $index ?>_Статус" data-field="status"><?php foreach ($statuses as $status): ?><option value="<?= e($status) ?>"<?= $status === $row['Статус'] ? ' selected' : '' ?>><?= e($status) ?></option><?php endforeach; ?></select></td>
+<td><select name="r<?= (int) $index ?>_Часы" data-field="hours"><?php foreach ($row['ЧасыВарианты'] as $hours): ?><option value="<?= (int) $hours ?>"<?= $hours === $row['Часы'] ? ' selected' : '' ?>><?= e(Format::hoursWord((int) $hours)) ?></option><?php endforeach; ?></select></td>
+<td><select name="r<?= (int) $index ?>_Минуты" data-field="minutes"><?php foreach ($row['МинутыВарианты'] as $minutes): ?><option value="<?= (int) $minutes ?>"<?= $minutes === $row['Минуты'] ? ' selected' : '' ?>><?= e(Format::minutesWord((int) $minutes)) ?></option><?php endforeach; ?></select></td>
+<td><input name="r<?= (int) $index ?>_Оплата" type="number" min="0" max="99999" step="1" data-field="payment" value="<?= e($row['Оплата']) ?>">₽</td>
 </tr>
 <?php endforeach; ?>
 </tbody>
 </table>
-<p>Норма оплаты: <input name="norm" type="number" min="0" max="99999" step="any" value="<?= e($norm) ?>"> ₽/час</p>
-<p>Комментарий:<br><textarea name="comment" rows="3" cols="60"><?= e($comment) ?></textarea></p>
+</div>
+<?php // Размеры полей нормы и комментария — v2 (edit_day.php): у нормы их нет, у комментария 5 строк по 80 знаков ?>
+<?php // Промежуток перед размерностью неразрывный (решение 111): «₽/час» стоит справа от значения и на узком экране на другую строку не уезжает ?>
+<p>Норма оплаты: <input name="norm" type="number" min="0" max="99999" step="any" value="<?= e($norm) ?>">&nbsp;₽/час</p>
+<p>Комментарий:</p>
+<p><textarea name="comment" rows="5" cols="80"><?= e($comment) ?></textarea></p>
 <?php // Кнопка — слова v2 (edit_day.php) буквально: ими же отвечает и запись дня ?>
 <p><button type="submit">Сохранить в базе данных</button></p>
 </form>

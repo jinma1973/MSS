@@ -12,6 +12,7 @@ use App\Support\View\View;
 use App\Tests\Support\CheckRunner;
 use InvalidArgumentException;
 use Pdo;
+use RuntimeException;
 use Throwable;
 
 /**
@@ -33,6 +34,11 @@ use Throwable;
  * Разметка проверяется настоящим View: шаблоны рендерятся в строку, и в ней ищутся поля. Это
  * ловит то, чего не видно в данных, — потерянный столбец, невыключенное экранирование, ссылку
  * на правку, которой нет на экране дня.
+ *
+ * Разметка формы и её скрипт сверяются ещё и друг с другом — по тексту обоих файлов: имя
+ * таблицы, имена полей, слова нижней строки, слово статуса живут сразу в двух местах и без такой
+ * сверки расходятся молча (журнал 109). Заодно проверяется, что скрипт ASCII-только
+ * (architecture/01) и что имена классов, которые он вешает на строки, есть в оформлении.
  *
  * Без базы выдуманные случаи и разметка выполняются, а случай на копии честно помечается
  * пропущенным: страница /_tests должна открываться и там, где копии нет.
@@ -74,6 +80,14 @@ final class DayEditChecks
             self::dayLink($runner);
         } catch (Throwable $e) {
             $runner->fail('Форма правки: разметка', 'форма не собрана: ' . $e->getMessage());
+        }
+
+        // Разметка и скрипт живут в двух файлах и сверяются друг с другом отдельно: форма может
+        // собраться и остаться исправной, а скрипт при этом будет искать другое имя.
+        try {
+            self::scriptPair($runner);
+        } catch (Throwable $e) {
+            $runner->fail('Форма правки: разметка и скрипт', 'файлы не прочитаны: ' . $e->getMessage());
         }
 
         if ($pdo === null) {
@@ -225,6 +239,21 @@ final class DayEditChecks
         $runner->assertSame('1000', $data['norm'], 'норма дня — числом поля');
         $runner->assertSame('тест', $data['comment'], 'комментарий дня');
         $runner->assertSame($statuses, $data['statuses'], 'статусы — из таблицы «Статусы»');
+
+        // Заголовок — словами v2 (edit_day.php): тот же, что на экране дня, и рядом слово
+        // «отменить», а не «Правка работы группы». Слова записаны здесь заново, а не собраны
+        // CalendarNames: проверка, которая зовёт тот же класс, что и страница, повторила бы его
+        // ответ и осталась бы зелёной при любой ошибке в нём.
+        $runner->assertSame(
+            'Работа группы скрипок во вторник, 08.12.2026',
+            $data['title'],
+            'заголовок формы — словами v2, как на экране дня'
+        );
+        $runner->assertSame(
+            'Работа группы скрипок 08.12.2026 (редактирование)',
+            $data['docTitle'],
+            'имя окна — словами v2, с припиской'
+        );
         $runner->assertSame(null, $data['warning'], 'день в окне — слова нет');
 
         // Пустой день: форма берёт всех музыкантов группы, которые считаются в среднем.
@@ -274,7 +303,7 @@ final class DayEditChecks
 
         $view = new View(dirname(__DIR__, 2) . '/views', 'layout.php', []);
         $html = $view->renderPartial('day/edit.php', [
-            'title' => 'Правка работы группы скрипок',
+            'title' => 'Работа группы скрипок во вторник, 08.12.2026',
             'dayUrl' => '/day/skripki/2026-12-08',
             'warning' => self::EXPIRED_WORDS,
             'rows' => [
@@ -296,13 +325,55 @@ final class DayEditChecks
             'csrf' => self::CSRF,
         ]);
 
+        // Имя tbl и данные латиницей — то, по чему форму находит скрипт (assets/day-edit.js).
+        $runner->assertTrue(
+            str_contains($html, '<table id="tbl" class="musicians" data-ok-status="ОК"'),
+            'таблица названа и несёт слово статуса «ОК»'
+        );
+        $runner->assertTrue(str_contains($html, '<div class="table_scroll">'), 'таблица — в рамке прокрутки');
+        $runner->assertTrue(
+            str_contains($html, '<td colspan="2">Время работы</td>'),
+            'часы и минуты — под одним заголовком, как в v2'
+        );
         $runner->assertTrue(str_contains($html, 'data-day-row'), 'строка формы помечена для скрипта');
-        $runner->assertTrue(str_contains($html, '<select name="r0_Часы" data-field="Часы">'), 'часы — списком');
-        $runner->assertTrue(str_contains($html, '<option value="22" selected'), 'выбранные часы стоят явно');
-        $runner->assertTrue(str_contains($html, '<select name="r0_Статус" data-field="Статус">'), 'статус — списком');
+        $runner->assertTrue(str_contains($html, '<select name="r0_Статус" data-field="status">'), 'статус — списком');
+        $runner->assertTrue(str_contains($html, '<select name="r0_Часы" data-field="hours">'), 'часы — списком');
+        $runner->assertTrue(str_contains($html, '<select name="r0_Минуты" data-field="minutes">'), 'минуты — списком');
+
+        // Слова в списках — v2: «22 часа», «ровно». Промежуток между числом и словом неразрывный
+        // (решение 111), поэтому в разметке стоит знак U+00A0, а не ссылка &nbsp;.
+        $runner->assertTrue(
+            str_contains($html, '<option value="22" selected>22' . "\u{A0}" . 'часа</option>'),
+            'выбранные часы стоят явно и словом'
+        );
+        $runner->assertTrue(
+            str_contains($html, '<option value="0">ровно</option>'),
+            'нулевые минуты — словом «ровно», как в v2'
+        );
+        $runner->assertTrue(
+            str_contains($html, '<option value="5">5' . "\u{A0}" . 'минут</option>'),
+            'минуты — словом'
+        );
         $runner->assertTrue(str_contains($html, 'value="5000"'), 'сырая оплата — в поле');
+        $runner->assertTrue(str_contains($html, 'value="5000">₽</td>'), 'знак рубля — справа от значения, как в v2');
+        $runner->assertTrue(
+            str_contains($html, 'value="1000">&nbsp;₽/час'),
+            'размерность нормы — справа от значения, в одной строке'
+        );
+        $runner->assertTrue(
+            str_contains($html, '<textarea name="comment" rows="5" cols="80">'),
+            'размер поля комментария — как в v2'
+        );
         $runner->assertTrue(str_contains($html, 'value="1000"'), 'норма — в поле');
         $runner->assertTrue(str_contains($html, 'class="error"'), 'слово о дне вне окна — предупреждением');
+        $runner->assertTrue(
+            str_contains($html, '<span class="h">Работа группы скрипок во вторник, 08.12.2026</span>'),
+            'заголовок формы — тот же, что на экране дня, и напечатан целиком'
+        );
+        $runner->assertTrue(
+            str_contains($html, '>отменить</a></p>'),
+            'заголовок формы несёт слово «отменить», как в v2'
+        );
         $runner->assertTrue(str_contains($html, 'href="/day/skripki/2026-12-08"'), 'возврат к дню — ссылкой');
 
         // Запись дня уходит на адрес дня, а не на адрес страницы правки: правка — это чтение (§5).
@@ -336,7 +407,7 @@ final class DayEditChecks
         // Строки после неудачного сохранения: те же поля плюс слова о находках над таблицей.
         // Ни одного поля с чужим номером строки — номера идут подряд, с нуля (так их ждёт DaySave).
         $again = $view->renderPartial('day/edit.php', [
-            'title' => 'Правка работы группы скрипок',
+            'title' => 'Работа группы скрипок во вторник, 08.12.2026',
             'dayUrl' => '/day/skripki/2026-12-08',
             'warning' => null,
             'rows' => [
@@ -461,6 +532,94 @@ final class DayEditChecks
         // Оплата в базе — целое число рублей, поэтому сравнение строкой честно.
         $raw = (int) ($rows[0]['Оплата'] ?? 0);
         $runner->assertSame((string) $raw, $form[0]['Оплата'], 'оплата на правке — сырая из базы');
+    }
+
+    /**
+     * Разметка и скрипт связаны словами, и слова эти живут в двух файлах: имя таблицы, имена
+     * полей строки, слова нижней строки, слово статуса «ОК». Урок 404 (журнал 109): правило,
+     * разложенное по двум файлам, расходится молча — страница зовёт одно, скрипт ищет другое,
+     * и оба выглядят исправными. Поэтому оба файла читаются текстом и сверяются друг с другом,
+     * а заодно проверяется то, чего в разметке не видно вовсе: скрипт ASCII-только
+     * (architecture/01). Русское слово внутри селектора не совпало бы с разметкой в UTF-8,
+     * и скрипт молча ничего бы не сделал — на экране это выглядит как «скрипт не работает».
+     *
+     * Имена классов, которые скрипт вешает на строки, сверяются с оформлением: без правила
+     * в main.css выделенная строка ничем не отличается от невыделенной, и человек не видит,
+     * что именно он выбрал.
+     */
+    private static function scriptPair(CheckRunner $runner): void
+    {
+        $runner->group('Форма правки: разметка и скрипт');
+
+        $root = dirname(__DIR__, 2);
+        $page = self::file($root . '/views/day/edit.php');
+        $script = self::file($root . '/assets/day-edit.js');
+        $style = self::file($root . '/assets/main.css');
+
+        $runner->assertTrue(str_contains($page, 'id="tbl"'), 'имя таблицы — в разметке');
+        $runner->assertTrue(
+            str_contains($script, "getElementById('tbl')"),
+            'то же имя таблицы — в скрипте'
+        );
+        $runner->assertSame(0, preg_match('/[^\x00-\x7F]/', $script), 'скрипт — только ASCII');
+
+        // Имя поля ищется в скрипте вызовом, а не словом в кавычках: слово стоит ещё и в списке
+        // нижней строки, и пропавшее поле прошло бы незамеченным.
+        foreach (['status', 'hours', 'minutes', 'payment'] as $name) {
+            $runner->assertTrue(
+                str_contains($page, 'data-field="' . $name . '"'),
+                'поле ' . $name . ' — в разметке'
+            );
+            $runner->assertTrue(
+                str_contains($script, "field(row, '" . $name . "')"),
+                'поле ' . $name . ' — ищет скрипт'
+            );
+        }
+
+        // Слова нижней строки скрипт не выдумывает: он читает их из разметки (data-word-*).
+        foreach (['select', 'all', 'none', 'invert', 'hours', 'minutes', 'ruble'] as $name) {
+            $runner->assertTrue(
+                str_contains($page, 'data-word-' . $name . '="'),
+                'слово ' . $name . ' — в разметке'
+            );
+            $runner->assertTrue(
+                str_contains($script, "word('" . $name . "'"),
+                'слово ' . $name . ' — читает скрипт'
+            );
+        }
+
+        // Слово статуса «ОК» уезжает в разметку затем, чтобы скрипт сравнивал словами, а не
+        // номером строки списка: порядок статусов задаёт таблица «Статусы».
+        $runner->assertTrue(str_contains($page, 'data-ok-status="'), 'слово статуса «ОК» — в разметке');
+        $runner->assertTrue(
+            str_contains($script, "getAttribute('data-ok-status')"),
+            'слово статуса «ОК» — читает скрипт'
+        );
+
+        foreach (['selected', 'selectedignore', 'ignore', 'table_bottom'] as $class) {
+            $runner->assertTrue(
+                str_contains($style, '.' . $class),
+                'оформление .' . $class . ' — в main.css'
+            );
+            $runner->assertTrue(
+                str_contains($script, "'" . $class . "'"),
+                'класс ' . $class . ' — вешает скрипт'
+            );
+        }
+    }
+
+    /**
+     * Текст файла: сверять разметку со скриптом можно только по тексту, а не по разбору.
+     */
+    private static function file(string $path): string
+    {
+        $text = file_get_contents($path);
+
+        if ($text === false) {
+            throw new RuntimeException('Файл не прочитан: ' . $path);
+        }
+
+        return $text;
     }
 
     /**

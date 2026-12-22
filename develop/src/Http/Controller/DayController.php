@@ -543,9 +543,16 @@ final class DayController
         return [
             'group' => $group,
             'date' => $date,
-            'title' => 'Правка работы группы ' . $group['Ирм'] . ' '
+            // Заголовок — словами v2 (edit_day.php) буквально: он тот же, что на экране дня, и
+            // отличается от него не словами, а ссылкой рядом — «отменить» вместо «редактировать».
+            // Заказчик узнаёт день по заголовку, и на двух экранах одного дня он читается одинаково.
+            'title' => 'Работа группы ' . $group['Ирм'] . ' '
                 . CalendarNames::dateWeekdayPhrase($date) . ', ' . CalendarNames::dateText($date),
-            'docTitle' => 'Правка работы группы ' . $group['Ирм'] . ' ' . CalendarNames::dateText($date),
+            // Имя окна — тоже v2: та же строка плюс приписка «(редактирование)» (edit_day.php).
+            // Дня недели в нём нет: имя окна v2 держала коротким, и заголовок страницы собирается
+            // из него одного (layout.php).
+            'docTitle' => 'Работа группы ' . $group['Ирм'] . ' ' . CalendarNames::dateText($date)
+                . ' (редактирование)',
             'dayUrl' => self::dayUrl($latin, $date),
             'warning' => EditWindow::warning($date, $today, $editWindowDays),
         ];
