@@ -59,7 +59,6 @@ use App\Support\View\Format;
 <p class="error"><?= e($error) ?></p>
 <?php endforeach; ?>
 <?php endif; ?>
-<p><a href="<?= e($dayUrl) ?>">Вернуться к дню</a></p>
 <form method="post" action="<?= e($dayUrl) ?>">
 <?php // Токен против подделки запроса: без него запись отвергается, и это проверка, а не украшение ?>
 <input name="_csrf" type="hidden" value="<?= e($csrf) ?>">
