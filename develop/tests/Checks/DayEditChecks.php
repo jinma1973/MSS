@@ -245,12 +245,12 @@ final class DayEditChecks
         // CalendarNames: проверка, которая зовёт тот же класс, что и страница, повторила бы его
         // ответ и осталась бы зелёной при любой ошибке в нём.
         $runner->assertSame(
-            'Работа группы скрипок во вторник, 08.12.2026',
+            'Работа группы скрипок во вторник, 8 декабря 2026 г.',
             $data['title'],
             'заголовок формы — словами v2, как на экране дня'
         );
         $runner->assertSame(
-            'Работа группы скрипок 08.12.2026 (редактирование)',
+            'Работа группы скрипок 8 декабря 2026 г. (редактирование)',
             $data['docTitle'],
             'имя окна — словами v2, с припиской'
         );
@@ -303,7 +303,7 @@ final class DayEditChecks
 
         $view = new View(dirname(__DIR__, 2) . '/views', 'layout.php', []);
         $html = $view->renderPartial('day/edit.php', [
-            'title' => 'Работа группы скрипок во вторник, 08.12.2026',
+            'title' => 'Работа группы скрипок во вторник, 8 декабря 2026 г.',
             'dayUrl' => '/day/skripki/2026-12-08',
             'warning' => self::EXPIRED_WORDS,
             'rows' => [
@@ -367,7 +367,7 @@ final class DayEditChecks
         $runner->assertTrue(str_contains($html, 'value="1000"'), 'норма — в поле');
         $runner->assertTrue(str_contains($html, 'class="error"'), 'слово о дне вне окна — предупреждением');
         $runner->assertTrue(
-            str_contains($html, '<span class="h">Работа группы скрипок во вторник, 08.12.2026</span>'),
+            str_contains($html, '<span class="h">Работа группы скрипок во вторник, 8 декабря 2026 г.</span>'),
             'заголовок формы — тот же, что на экране дня, и напечатан целиком'
         );
         $runner->assertTrue(
@@ -407,7 +407,7 @@ final class DayEditChecks
         // Строки после неудачного сохранения: те же поля плюс слова о находках над таблицей.
         // Ни одного поля с чужим номером строки — номера идут подряд, с нуля (так их ждёт DaySave).
         $again = $view->renderPartial('day/edit.php', [
-            'title' => 'Работа группы скрипок во вторник, 08.12.2026',
+            'title' => 'Работа группы скрипок во вторник, 8 декабря 2026 г.',
             'dayUrl' => '/day/skripki/2026-12-08',
             'warning' => null,
             'rows' => [
