@@ -22,6 +22,11 @@
  * checks the same rules itself (DayInput, DayDraft::writeRows): the script is a convenience,
  * and a form sent without it is still saved or refused by the rules, not by the script.
  *
+ * The money limit of the payment field is not a rule like those: it is a setting, and the page
+ * prints it into data-money-limit (decision 122). The bottom row takes it from there, and takes
+ * it as it is: a number here would be the second place for one number, and the setting would be
+ * changed while the script stayed behind.
+ *
  * The payment is copied to the selected rows one second after the last keystroke, as in v2:
  * a sum is typed digit by digit, and rewriting every selected row after each digit is pointless.
  */
@@ -42,6 +47,11 @@
     }
 
     var OK_STATUS = table.getAttribute('data-ok-status');
+    // The money limit of the payment field (the bottom row draws one of its own): it comes from
+    // the page, where it is printed from the setting "input.money_limit" (decision 122). A number
+    // written here would be a second place for the same one and would drift from the setting on
+    // its first change. When the page prints no limit, the field is drawn without one, as before.
+    var MONEY_LIMIT = table.getAttribute('data-money-limit');
     var rows = [];
     var bottomRow = null;
     var bottomHours = null;
@@ -449,7 +459,10 @@
         bottomPayment = document.createElement('input');
         bottomPayment.type = 'number';
         bottomPayment.min = '0';
-        bottomPayment.max = '99999';
+
+        if (MONEY_LIMIT !== null) {
+            bottomPayment.max = MONEY_LIMIT;
+        }
         bottomPayment.addEventListener('change', applyBottomPayment);
         bottomPayment.addEventListener('input', schedulePayment);
         cell = document.createElement('td');

@@ -9,9 +9,11 @@ use App\Domain\Group\GroupNorm;
 use App\Infrastructure\Database\Connection;
 use App\Infrastructure\Database\GroupRepository;
 use App\Infrastructure\Database\MusicianRepository;
+use App\Infrastructure\Database\SettingsRepository;
 use App\Infrastructure\Database\SqlLog;
 use App\Infrastructure\Database\UserRepository;
 use App\Support\Config\Config;
+use App\Support\Config\Settings;
 use App\Support\Security\Csrf;
 use App\Support\Security\PasswordHash;
 use App\Support\Session\Flash;
@@ -78,17 +80,30 @@ final class SettingsUsersController
      */
     private const ADDRESS = '/settings/users';
 
-    /** В поле нормы не число: ставка за час — это число рублей. */
-    private const NOT_A_NUMBER = 'Не сохранено: норма оплаты — число рублей за час, например 450 или 450,50.';
+    /**
+     * В поле нормы не число: ставка за час — целое число рублей.
+     *
+     * Дроби сказано «нет» прямо: до решения 122 «450,50» понималось как 450,5 и нормой быть могло,
+     * а теперь это ошибка и о ней надо сказать словом — человек, привыкший писать норму с копейками,
+     * иначе решит, что поле сломалось.
+     */
+    private const NOT_A_NUMBER = 'Не сохранено: норма оплаты — целое число рублей за час, например 450.';
 
     /**
-     * Число в поле есть, но нормой быть не может: ноль или слишком много.
+     * Число в поле есть, но нормой быть не может: ноль, отрицательное или не меньше предела.
+     *
+     * Слово — не константа, а дело метода: предел — настройка «Предел денег в поле» (§16, решение
+     * 122), и называть его надо тем числом, какое стоит в настройке. Повторять его здесь значило бы
+     * завести второе место для того же числа — и разойтись с ним в день первой правки.
      *
      * Слово говорит и то, как поступить вместо нуля: пустое поле. Молчаливая замена нуля
      * на «нормы нет» была бы хуже ошибки — человек не узнал бы, что его ввод понят иначе.
      */
-    private const OUT_OF_RANGE = 'Не сохранено: норма оплаты — больше нуля и не больше ' . GroupNorm::MAX
-        . ' рублей за час. Чтобы у группы не было нормы, оставьте поле пустым.';
+    private static function outOfRange(int $moneyLimit): string
+    {
+        return 'Не сохранено: норма оплаты — целое число рублей за час, больше нуля и меньше '
+            . $moneyLimit . '. Чтобы у группы не было нормы, оставьте поле пустым.';
+    }
 
     /** Группы, о которой страница, в базе уже нет: её переименовали или убрали — страница устарела. */
     private const GROUP_GONE = 'Ничего не сделано: такой группы уже нет. Обновите страницу.';
@@ -191,6 +206,9 @@ final class SettingsUsersController
         $pdo = Connection::create((array) $this->config->get('db', []), $this->sqlLog);
         $musicians = new MusicianRepository($pdo);
         $groups = new GroupRepository($pdo);
+        // Предел денег — тот же, что у формы дня (решение 122): норму группы и оплату строки
+        // проверяет одно число из одной настройки.
+        $moneyLimit = $this->moneyLimit($pdo);
 
         if ((string) ($_POST['action'] ?? '') === 'password') {
             // Пароль — единственное действие списка, которое может не дойти до слова: у кого пароль
@@ -204,7 +222,7 @@ final class SettingsUsersController
             $word = match ((string) ($_POST['action'] ?? '')) {
                 'add' => $this->add($musicians, $group),
                 'remove' => $this->forget($musicians, $group),
-                'norm' => $this->storeNorm($groups, $group),
+                'norm' => $this->storeNorm($groups, $group, $moneyLimit),
                 default => self::NO_ACTION,
             };
         } catch (PDOException $e) {
@@ -356,12 +374,14 @@ final class SettingsUsersController
      *                   Администрирование: int, Техобслуживание: int, ПросмотрЧужой: int,
      *                   ИзменениеЧужой: int, АдминистрированиеЧужой: int, ПарольЗадан: bool}> $rows
      * @param float|null $norm норма группы, или null — «нормы нет»
+     * @param int $moneyLimit предел денег из настроек (§16, решение 122): им ограничена норма
      * @param list<string> $errors
      * @param array{Фамилия: string, Имя: string} $me
      * @param array{Фамилия: string, Имя: string}|null $ask
      *
      * @return array{title: string, group: string, address: string, rows: list<array<string, mixed>>,
-     *                norm: string, normValue: float|null, flash: string|null, errors: list<string>,
+     *                norm: string, normValue: float|null, moneyLimit: int, flash: string|null,
+     *                errors: list<string>,
      *                me: array{Фамилия: string, Имя: string},
      *                ask: array{Фамилия: string, Имя: string}|null}
      */
@@ -370,6 +390,7 @@ final class SettingsUsersController
         string $address,
         array $rows,
         ?float $norm,
+        int $moneyLimit,
         ?string $flash,
         array $errors,
         array $me,
@@ -382,6 +403,9 @@ final class SettingsUsersController
             'rows' => $rows,
             'norm' => GroupNorm::machine($norm),
             'normValue' => $norm,
+            // Предел нормы печатает шаблон, а не приписывает числом: второе место для того же
+            // числа разошлось бы с настройкой (решение 122).
+            'moneyLimit' => $moneyLimit,
             'flash' => $flash,
             'errors' => $errors,
             'me' => $me,
@@ -472,8 +496,11 @@ final class SettingsUsersController
      * о чужой группе не ляжет в свою (решение 83). Пишется она отдельным действием, и это не
      * придирка: `GroupRepository::saveNorm` трогает одну колонку, и описка в норме группу
      * не переименует (решение 71).
+     *
+     * Предел приходит значением, а не берётся здесь из настроек: разбор и проверка — одно правило
+     * с оплатой дня и нормой дня (решения 122), и все три поля должны проверяться одним числом.
      */
-    private function storeNorm(GroupRepository $groups, string $group): string
+    private function storeNorm(GroupRepository $groups, string $group, int $moneyLimit): string
     {
         $text = trim((string) ($_POST['norm'] ?? ''));
         $norm = null;
@@ -485,8 +512,8 @@ final class SettingsUsersController
                 return self::NOT_A_NUMBER;
             }
 
-            if (!GroupNorm::allowed($number)) {
-                return self::OUT_OF_RANGE;
+            if (!GroupNorm::allowed($number, $moneyLimit)) {
+                return self::outOfRange($moneyLimit);
             }
 
             $norm = $number;
@@ -732,11 +759,22 @@ final class SettingsUsersController
             $this->address(),
             $musicians->forAdmin($group),
             $norm,
+            $this->moneyLimit($pdo),
             Flash::take(),
             $errors,
             ['Фамилия' => $user->surname(), 'Имя' => $user->name()],
             $ask,
         ), $status);
+    }
+
+    /**
+     * Предел денег из настроек (§16, решение 122): им ограничены и норма группы, и поля дня.
+     *
+     * Соединение уже открыто у того, кто спрашивает, и второе здесь не заводится.
+     */
+    private function moneyLimit(PDO $pdo): int
+    {
+        return (new Settings($this->config, new SettingsRepository($pdo)))->int('input.money_limit');
     }
 
     /**

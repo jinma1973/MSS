@@ -15,6 +15,14 @@ use App\Support\View\Format;
  * в v2: номер нужен только затем, чтобы поля одной строки опознавались как одна строка, и человеку
  * он не показывается. Состав формы серверу не указ — каждую строку он сверяет со списком
  * музыкантов группы (DaySave), а куда её писать, решает список группы, а не запрос.
+ * Деньги в полях — целые числа, и предел у них один: `max` у оплаты и у нормы приходит значением
+ * из настройки «Предел денег в поле» (решение 122) и печатается здесь, а не записан числом. До
+ * решения 122 в этой разметке стояло зашитое `99999`, и стояло оно в двух местах — в обоих полях;
+ * второе место для того же числа разошлось бы с настройкой на первой же её правке. `step="1"`
+ * у нормы — то же решение: норма дня и норма группы — целые числа рублей, «1000,50» больше не норма.
+ * Предел в поле — удобство браузера, а не проверка: проверяет запись `DaySave` (и норму группы —
+ * `GroupNorm`), и проверяет тем же числом. Браузеру можно верить лишь настолько, насколько он
+ * вообще мешает набрать что-то другое; форма, отправленная без него, всё равно будет проверена.
  *
  * Слова о находках стоят над таблицей и все сразу: человеку нужен весь список, а не по одной
  * находке за нажатие. Строки при этом остаются с тем, что он написал: потерять набранное
@@ -43,6 +51,7 @@ use App\Support\View\Format;
  * @var list<string> $statuses
  * @var string $norm
  * @var string $comment
+ * @var int $moneyLimit
  * @var string $csrf
  * @var list<string>|null $errors
  */
@@ -66,7 +75,7 @@ use App\Support\View\Format;
 <div class="table_scroll">
 <?php // Слово статуса «ОК» уезжает в разметку затем, чтобы скрипт сравнивал словами, а не номерами ?>
 <?php // строк: порядок статусов задаёт таблица «Статусы», и скрипту знать его незачем ?>
-<table id="tbl" class="musicians" data-ok-status="<?= e(PointsFormula::WORKING_STATUS) ?>" data-word-select="Выделить: " data-word-all="Всех" data-word-none="Никого" data-word-invert="Инверсия" data-word-hours="часы" data-word-minutes="минуты" data-word-ruble="₽">
+<table id="tbl" class="musicians" data-ok-status="<?= e(PointsFormula::WORKING_STATUS) ?>" data-money-limit="<?= (int) $moneyLimit ?>" data-word-select="Выделить: " data-word-all="Всех" data-word-none="Никого" data-word-invert="Инверсия" data-word-hours="часы" data-word-minutes="минуты" data-word-ruble="₽">
 <thead>
 <tr>
 <td>Фамилия</td>
@@ -86,7 +95,8 @@ use App\Support\View\Format;
 <td><select name="r<?= (int) $index ?>_Часы" data-field="hours"><?php foreach ($row['ЧасыВарианты'] as $hours): ?><option value="<?= (int) $hours ?>"<?= $hours === $row['Часы'] ? ' selected' : '' ?>><?= e(Format::hoursWord((int) $hours)) ?></option><?php endforeach; ?></select></td>
 <td><select name="r<?= (int) $index ?>_Минуты" data-field="minutes"><?php foreach ($row['МинутыВарианты'] as $minutes): ?><option value="<?= (int) $minutes ?>"<?= $minutes === $row['Минуты'] ? ' selected' : '' ?>><?= e(Format::minutesWord((int) $minutes)) ?></option><?php endforeach; ?></select></td>
 <?php // Клетка запрещает перенос: знак рубля остаётся справа от значения (решение 116) ?>
-<td class="money"><input name="r<?= (int) $index ?>_Оплата" type="number" min="0" max="99999" step="1" data-field="payment" value="<?= e($row['Оплата']) ?>">₽</td>
+<?php // Предел и целость — из настройки и из решения 122: число здесь не пишется (§16) ?>
+<td class="money"><input name="r<?= (int) $index ?>_Оплата" type="number" min="0" max="<?= (int) $moneyLimit ?>" step="1" data-field="payment" value="<?= e($row['Оплата']) ?>">₽</td>
 </tr>
 <?php endforeach; ?>
 </tbody>
@@ -95,7 +105,7 @@ use App\Support\View\Format;
 <?php // Размеры полей нормы и комментария — v2 (edit_day.php): у нормы их нет, у комментария 5 строк по 80 знаков ?>
 <?php // Поле и размерность — одно целое: перенос между ними запрещён правилом .money (решение 116) ?>
 <?php // Неразрывный пробел здесь не помогает: перенос разрешён на границе поля, до пробела, а не по нему ?>
-<p>Норма оплаты: <span class="money"><input name="norm" type="number" min="0" max="99999" step="any" value="<?= e($norm) ?>"> ₽/час</span></p>
+<p>Норма оплаты: <span class="money"><input name="norm" type="number" min="0" max="<?= (int) $moneyLimit ?>" step="1" value="<?= e($norm) ?>"> ₽/час</span></p>
 <p>Комментарий:</p>
 <p><textarea name="comment" rows="5" cols="80"><?= e($comment) ?></textarea></p>
 <?php // Кнопка — слова v2 (edit_day.php) буквально: ими же отвечает и запись дня ?>

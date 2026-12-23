@@ -64,6 +64,13 @@ final class DayEditChecks
      */
     private const EDIT_WINDOW_DAYS = 5;
 
+    /**
+     * Предел денег — из настройки input.money_limit (§16, решение 122): здесь он задан числом,
+     * как и умолчание настройки, — проверка чистая. Что число доходит до формы из настроек,
+     * видно по разметке: поле получает его из данных, а не печатает у себя (§16).
+     */
+    private const MONEY_LIMIT = 10000;
+
     /** Защитная отметка формы — в проверках она подставлена, а не взята из сессии. */
     private const CSRF = 'отметка-из-сессии';
 
@@ -241,7 +248,8 @@ final class DayEditChecks
             [],
             $statuses,
             self::MINUTE_STEP,
-            self::EDIT_WINDOW_DAYS
+            self::EDIT_WINDOW_DAYS,
+            self::MONEY_LIMIT
         );
         $form = self::rows($data);
 
@@ -261,6 +269,8 @@ final class DayEditChecks
         $runner->assertSame('1000', $data['norm'], 'норма дня — числом поля');
         $runner->assertSame('тест', $data['comment'], 'комментарий дня');
         $runner->assertSame($statuses, $data['statuses'], 'статусы — из таблицы «Статусы»');
+        // Предел денег приходит из настроек тем же путём, что шаг минут: разметка его не выдумывает.
+        $runner->assertSame(self::MONEY_LIMIT, $data['moneyLimit'], 'предел денег — числом из настроек');
 
         // Заголовок — словами v2 (edit_day.php): тот же, что на экране дня, и рядом слово
         // «отменить», а не «Правка работы группы». Слова записаны здесь заново, а не собраны
@@ -292,7 +302,8 @@ final class DayEditChecks
             $musicians,
             $statuses,
             self::MINUTE_STEP,
-            self::EDIT_WINDOW_DAYS
+            self::EDIT_WINDOW_DAYS,
+            self::MONEY_LIMIT
         );
         $emptyForm = self::rows($empty);
 
@@ -314,7 +325,8 @@ final class DayEditChecks
             $musicians,
             $statuses,
             self::MINUTE_STEP,
-            self::EDIT_WINDOW_DAYS
+            self::EDIT_WINDOW_DAYS,
+            self::MONEY_LIMIT
         );
         $runner->assertSame(self::EXPIRED_WORDS, $expired['warning'], 'день вне окна — слово над формой');
     }
@@ -345,12 +357,19 @@ final class DayEditChecks
             'norm' => '1000',
             'comment' => 'тест',
             'csrf' => self::CSRF,
+            'moneyLimit' => self::MONEY_LIMIT,
         ]);
 
         // Имя tbl и данные латиницей — то, по чему форму находит скрипт (assets/day-edit.js).
         $runner->assertTrue(
             str_contains($html, '<table id="tbl" class="musicians" data-ok-status="ОК"'),
             'таблица названа и несёт слово статуса «ОК»'
+        );
+        // Предел денег таблица несёт данными, а не числом в разметке: скрипт берёт его отсюда,
+        // чтобы у копий полей нижней строки был тот же предел, что у строк формы (решение 122).
+        $runner->assertTrue(
+            str_contains($html, 'data-money-limit="' . self::MONEY_LIMIT . '"'),
+            'предел денег — в данных формы, для скрипта'
         );
         $runner->assertTrue(str_contains($html, '<div class="table_scroll">'), 'таблица — в рамке прокрутки');
         $runner->assertTrue(
@@ -380,12 +399,12 @@ final class DayEditChecks
         // Знак рубля держится запретом переноса в оформлении (решение 116): без него он уезжал
         // на вторую строку в каждой строке таблицы — места в клетке на телефоне не остаётся.
         $runner->assertTrue(
-            str_contains($html, '<td class="money"><input name="r0_Оплата" type="number" min="0" max="99999" step="1" data-field="payment" value="5000">₽</td>'),
-            'знак рубля — справа от значения, в клетке, которая запрещает перенос'
+            str_contains($html, '<td class="money"><input name="r0_Оплата" type="number" min="0" max="' . self::MONEY_LIMIT . '" step="1" data-field="payment" value="5000">₽</td>'),
+            'знак рубля — справа от значения, в клетке, которая запрещает перенос; предел — из настройки'
         );
         $runner->assertTrue(
-            str_contains($html, '<span class="money"><input name="norm" type="number" min="0" max="99999" step="any" value="1000"> ₽/час</span>'),
-            'размерность нормы — справа от значения, в неразрывной паре с полем'
+            str_contains($html, '<span class="money"><input name="norm" type="number" min="0" max="' . self::MONEY_LIMIT . '" step="1" value="1000"> ₽/час</span>'),
+            'размерность нормы — справа от значения, в неразрывной паре с полем; у предела и шага то же число'
         );
         $runner->assertTrue(
             str_contains($html, '<textarea name="comment" rows="5" cols="80">'),
@@ -466,7 +485,8 @@ final class DayEditChecks
             'norm' => '',
             'comment' => 'без ошибок не бывает',
             'csrf' => self::CSRF,
-            'errors' => ['Строка формы r0: оплата — целое число от 0 до 99999 рублей.'],
+            'moneyLimit' => self::MONEY_LIMIT,
+            'errors' => ['Строка формы r0: оплата — целое число рублей от 0 и меньше ' . self::MONEY_LIMIT . '.'],
         ]);
 
         $runner->assertTrue(
@@ -482,7 +502,7 @@ final class DayEditChecks
             'перед словами о находках — слово о том, что день не сохранён'
         );
         $runner->assertTrue(
-            str_contains($again, 'оплата — целое число от 0 до 99999 рублей.'),
+            str_contains($again, 'оплата — целое число рублей от 0 и меньше ' . self::MONEY_LIMIT . '.'),
             'слово о находке — на странице'
         );
         $runner->assertSame(
@@ -557,7 +577,8 @@ final class DayEditChecks
             $musicians->all($instrument),
             $musicians->statuses(),
             self::MINUTE_STEP,
-            self::EDIT_WINDOW_DAYS
+            self::EDIT_WINDOW_DAYS,
+            self::MONEY_LIMIT
         );
         $form = self::rows($data);
 

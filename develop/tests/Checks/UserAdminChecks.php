@@ -82,10 +82,18 @@ final class UserAdminChecks
     private const GROUP = 'Альт';
 
     /**
-     * Норма выдуманной группы для разметки: дробная — так на странице видны оба вида записи,
-     * точкой в поле ввода и запятой со знаком рубля в строке о норме.
+     * Норма выдуманной группы для разметки: дробная — затем, что такие значения в базе есть
+     * (решение 122 запретило дробь только в поле, а не в колонке «НормаОплаты»), и страница
+     * обязана показать их как есть: точкой в поле и запятой со знаком рубля в строке «Сейчас».
      */
     private const NORM = 450.5;
+
+    /**
+     * Предел денег — из настройки input.money_limit (§16, решение 122): здесь он задан числом,
+     * как и умолчание настройки. Число это уходит в разметку данными, и случай сторожит,
+     * что раздел нормы берёт его оттуда, а не приписывает своим.
+     */
+    private const MONEY_LIMIT = 10000;
 
     /** Имена выдуманных людей: у каждого своя беда в строке. */
     private const WITH_PASSWORD = 'Авксентий';   // пароль задан, в группе администратор
@@ -450,7 +458,7 @@ final class UserAdminChecks
         );
         $runner->assertTrue(
             str_contains($html, 'value="' . GroupNorm::machine(self::NORM) . '"'),
-            'В поле норма стоит точкой — так его принимает браузер: ' . GroupNorm::machine(self::NORM)
+            'В поле норма стоит точкой — так в базе и лежит: ' . GroupNorm::machine(self::NORM)
         );
         $runner->assertTrue(
             str_contains($html, Format::rate(self::NORM) . ' ₽/час'),
@@ -474,9 +482,16 @@ final class UserAdminChecks
         $runner->assertTrue(str_contains($html, 'нет своей'), 'Сказано, какие дни считает норма группы');
         $runner->assertTrue(str_contains($html, 'не пересчитывает'), 'И что уже записанные дни она не пересчитывает');
         $runner->assertTrue(str_contains($html, 'Пустое поле значит'), 'И что значит пустое поле');
+        // Слова о том, чем норма быть не может: целое число рублей, а не дробь (решение 122).
         $runner->assertTrue(
-            str_contains($html, (string) GroupNorm::MAX),
-            'Предел нормы назван числом: ' . GroupNorm::MAX
+            str_contains($html, 'целое число рублей за час'),
+            'Сказано, что норма — целое число рублей за час'
+        );
+        // Предел берётся шаблоном из данных, а не приписан в нём числом: иначе он разошёлся бы
+        // с настройкой на первой же правке (§16). Число здесь то же, что передано в screenData.
+        $runner->assertTrue(
+            str_contains($html, 'меньше <b>' . self::MONEY_LIMIT . '</b>'),
+            'Предел нормы назван числом из настройки: ' . self::MONEY_LIMIT
         );
         $runner->assertTrue(
             !str_contains($html, 'Моя группа'),
@@ -740,6 +755,7 @@ final class UserAdminChecks
             $address,
             $rows,
             $norm,
+            self::MONEY_LIMIT,
             $flash,
             $errors,
             $me,

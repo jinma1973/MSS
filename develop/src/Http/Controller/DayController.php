@@ -178,10 +178,11 @@ final class DayController
             $days->dayForEdit($instrument, $date),
             $musicians->all($instrument),
             $musicians->statuses(),
-            // Шаг минут и длина окна правки — из настроек (§16): правило одно на форму, запись
-            // и проверки, и в тексте программы шага со окном больше нет.
+            // Шаг минут, длина окна правки и предел денег — из настроек (§16): правило одно
+            // на форму, запись и проверки, и в тексте программы шага, окна и предела больше нет.
             $settings->int('input.minute_step'),
-            $settings->int('input.edit_window_days')
+            $settings->int('input.edit_window_days'),
+            $settings->int('input.money_limit')
         ));
     }
 
@@ -238,6 +239,9 @@ final class DayController
         $settings = new Settings($this->config, new SettingsRepository($pdo));
         $minutesStep = $settings->int('input.minute_step');
         $editWindowDays = $settings->int('input.edit_window_days');
+        // Предел денег — из той же настройки, что у формы правки и у экрана пользователей
+        // (решение 122): оплата строки, норма дня и норма группы проверяются одним числом.
+        $moneyLimit = $settings->int('input.money_limit');
 
         if (!Csrf::check($_POST['_csrf'] ?? null)) {
             // День читается заново, а не берётся из запроса: запрос, который не признан своим,
@@ -251,7 +255,8 @@ final class DayController
                 $musicians->all($instrument),
                 $musicians->statuses(),
                 $minutesStep,
-                $editWindowDays
+                $editWindowDays,
+                $moneyLimit
             );
             $this->form($again + ['errors' => [self::STALE_FORM]], 400);
 
@@ -264,7 +269,8 @@ final class DayController
             $statuses,
             $musicians->all($instrument),
             $days->commentLimit(),
-            $minutesStep
+            $minutesStep,
+            $moneyLimit
         );
 
         if ($draft->hasErrors()) {
@@ -276,7 +282,8 @@ final class DayController
                     $draft,
                     $statuses,
                     $minutesStep,
-                    $editWindowDays
+                    $editWindowDays,
+                    $moneyLimit
                 ),
                 400
             );
@@ -495,6 +502,7 @@ final class DayController
      * @param list<string>                                                                   $statuses  статусы из таблицы «Статусы»
      * @param int                                                                            $minutesStep      шаг минут из настроек (§16)
      * @param int                                                                            $editWindowDays   длина окна правки из настроек (§16)
+     * @param int                                                                            $moneyLimit       предел денег из настроек (§16, решение 122)
      *
      * @return array<string, mixed>
      */
@@ -507,9 +515,10 @@ final class DayController
         array $musicians,
         array $statuses,
         int $minutesStep,
-        int $editWindowDays
+        int $editWindowDays,
+        int $moneyLimit
     ): array {
-        return self::formShell($group, $date, $today, $editWindowDays) + [
+        return self::formShell($group, $date, $today, $editWindowDays, $moneyLimit) + [
             // Строки дня берутся как есть: оплата в них сырая — пересчёта с нормы нет вовсе,
             // а ноль печатается пустым полем, как в v2 (editRows).
             'rows' => self::editRows(
@@ -532,13 +541,23 @@ final class DayController
      * Предупреждение об окне правки считается по его длине из настроек: сколько дней назад день
      * ещё правится, решает заказчик (§16), а не текст программы.
      *
+     * Предел денег тоже приходит значением и кладётся в данные формы: им ограничены поля оплаты
+     * и нормы (`views/day/edit.php`) — так же, как правилами записи. Число в разметке не пишется:
+     * иначе оно стояло бы в двух местах и разъехалось бы с настройкой на первой же правке (§16).
+     *
      * @param array{Инструмент: string, Instrument: string, Ирм: string, НормаОплаты: float|null} $group
      * @param int $editWindowDays длина окна правки из настроек (§16)
+     * @param int $moneyLimit предел денег из настроек (§16, решение 122)
      *
      * @return array<string, mixed>
      */
-    private static function formShell(array $group, string $date, string $today, int $editWindowDays): array
-    {
+    private static function formShell(
+        array $group,
+        string $date,
+        string $today,
+        int $editWindowDays,
+        int $moneyLimit
+    ): array {
         $latin = (string) $group['Instrument'];
 
         return [
@@ -556,6 +575,7 @@ final class DayController
                 . ' (редактирование)',
             'dayUrl' => self::dayUrl($latin, $date),
             'warning' => EditWindow::warning($date, $today, $editWindowDays),
+            'moneyLimit' => $moneyLimit,
         ];
     }
 
@@ -576,6 +596,7 @@ final class DayController
      * @param list<string> $statuses
      * @param int          $minutesStep    шаг минут из настроек (§16)
      * @param int          $editWindowDays длина окна правки из настроек (§16)
+     * @param int          $moneyLimit     предел денег из настроек (§16, решение 122)
      *
      * @return array<string, mixed>
      */
@@ -586,7 +607,8 @@ final class DayController
         DayDraft $draft,
         array $statuses,
         int $minutesStep,
-        int $editWindowDays
+        int $editWindowDays,
+        int $moneyLimit
     ): array {
         $rows = [];
 
@@ -609,7 +631,7 @@ final class DayController
             ];
         }
 
-        return self::formShell($group, $date, $today, $editWindowDays) + [
+        return self::formShell($group, $date, $today, $editWindowDays, $moneyLimit) + [
             'rows' => $rows,
             'statuses' => $statuses,
             'norm' => $draft->normText(),
