@@ -490,7 +490,7 @@ final class UserAdminChecks
         // Предел берётся шаблоном из данных, а не приписан в нём числом: иначе он разошёлся бы
         // с настройкой на первой же правке (§16). Число здесь то же, что передано в screenData.
         $runner->assertTrue(
-            str_contains($html, 'меньше <b>' . self::MONEY_LIMIT . '</b>'),
+            str_contains($html, '<b>меньше ' . self::MONEY_LIMIT . '</b>'),
             'Предел нормы назван числом из настройки: ' . self::MONEY_LIMIT
         );
         $runner->assertTrue(
@@ -962,6 +962,7 @@ final class UserAdminChecks
             '/settings/users',
             $rows,
             null, // норма: у раздела нормы своя проверка
+            self::MONEY_LIMIT, // предел денег: шаблон берёт его из данных, а не приписывает числом (§16)
             null, // слов о смене этой проверке не нужно
             [],   // бед нет
             ['Фамилия' => self::SURNAME, 'Имя' => self::WITH_PASSWORD],
