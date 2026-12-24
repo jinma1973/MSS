@@ -159,7 +159,7 @@ final class DayChecks
                 $problems,
                 'строка дня',
                 'норма оплаты',
-                self::numberOrNull($expected['НормаОплаты']),
+                self::normOrNull($expected['НормаОплаты']),
                 $actual['НормаОплаты'] ?? null,
                 1e-9
             );
@@ -494,11 +494,30 @@ final class DayChecks
     /**
      * Значение из базы как число: DECIMAL и INT pdo_mysql отдаёт по-разному, а пустое значение —
      * как NULL. NULL остаётся NULL: подставить вместо него ноль значило бы потерять разницу между
-     * «нормы нет» и «норма ноль».
+     * «нормы нет» и «норма ноль». У нормы оплаты к этому правилу решения 121 добавляется ещё одно —
+     * ноль и меньше тоже читаются как «нормы нет» (`normOrNull` ниже).
      */
     private static function numberOrNull(mixed $value): ?float
     {
         return $value === null ? null : (float) $value;
+    }
+
+    /**
+     * Норма из базы по правилу решения 121: ноль и меньше — это «нормы нет», то есть `NULL`.
+     *
+     * Своим счётом, а не зовом DayRepository: проверка, которая зовёт тот же класс, что и страница,
+     * повторила бы его ответ и осталась бы зелёной при любой ошибке в нём. Правило записано здесь
+     * заново, и строка дня сверяется с ним, а не с тем, что вернул репозиторий.
+     */
+    private static function normOrNull(mixed $value): ?float
+    {
+        if ($value === null || $value === '') {
+            return null;
+        }
+
+        $norm = (float) $value;
+
+        return $norm > 0.0 ? $norm : null;
     }
 
     /**

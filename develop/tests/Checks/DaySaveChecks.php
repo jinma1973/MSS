@@ -107,8 +107,10 @@ final class DaySaveChecks
     {
         $runner->group('Сохранение дня: разбор формы');
 
-        // Правильная форма: время из часов и минут, оплата числом, день рабочий и оплаченный.
-        $draft = self::draft([self::row()]);
+        // Правильная форма: время из часов и минут, оплата числом, норма числом, день рабочий
+        // и оплаченный. Норма здесь есть потому, что день оплаченный: с шага 2 без неё (решения
+        // 121 и 123) та же форма дала бы находку, и проверять её отдельным случаем ниже.
+        $draft = self::draft([self::row()], '1000');
         $runner->assertSame([], $draft->errors(), 'правильная форма — без находок');
         $runner->assertSame(true, $draft->worked(), 'кто-то работал');
         $runner->assertSame(true, $draft->paid(), 'кому-то заплатили');
@@ -124,20 +126,50 @@ final class DaySaveChecks
         $runner->assertSame('1000', $draft->normText(), 'норма возвращается в форму как напечатана');
 
         // Дробь нормой дня больше не является: «1000,50» — находка, а не 1000,5 (решение 122).
+        // Слово ошибки с шага 2 — «больше нуля» (решение 121): одной норме — одно правило.
         $draft = self::draft([self::row()], '1000,50');
         $runner->assertSame(
-            ['Норма оплаты — целое число рублей от 0 и меньше ' . self::MONEY_LIMIT . '.'],
+            ['Норма оплаты — целое число больше нуля, но меньше ' . self::MONEY_LIMIT . '.'],
             $draft->errors(),
             'дробная норма — находка'
         );
         $runner->assertNull($draft->norm(), 'норма с находкой не сохраняется');
 
-        // Пустое поле нормы — это «день не оплачивался», а не ноль (записка, §10 п. 12).
+        // Пустое поле нормы там, где кому-то заплатили, — находка (решение 121): день, за который
+        // заплатили, обязан быть посчитан по норме. Слово у пустого поля и у негодного числа одно:
+        // правило одно, и человеку нужно назвать норму, а не разбираться, какая из двух бед у него в поле.
         $draft = self::draft([self::row()]);
-        $runner->assertSame([], $draft->errors(), 'пустая норма — не ошибка');
+        $runner->assertSame(
+            ['Норма оплаты — целое число больше нуля, но меньше ' . self::MONEY_LIMIT . '.'],
+            $draft->errors(),
+            'пустая норма при чьей-то оплате — находка'
+        );
+        $runner->assertNull($draft->norm(), 'без нормы оплаченный день не сохраняется');
+
+        // Ноль нормой не принимается никогда (решение 121): на нулевой норме оплаченное время
+        // считается делением. Ноль — находка и в тот день, когда никому не платили: «ноль» и «нет
+        // нормы» — разные вещи, и пустое поле для «нет» уже есть (§13 п. 12).
+        $draft = self::draft([self::row()], '0');
+        $runner->assertSame(
+            ['Норма оплаты — целое число больше нуля, но меньше ' . self::MONEY_LIMIT . '.'],
+            $draft->errors(),
+            'ноль в норме — находка'
+        );
+        $runner->assertNull($draft->norm(), 'ноль в норму не пишется');
+        $draft = self::draft([self::row(payment: '0')], '0');
+        $runner->assertSame(
+            ['Норма оплаты — целое число больше нуля, но меньше ' . self::MONEY_LIMIT . '.'],
+            $draft->errors(),
+            'ноль в норме — находка и у дня без оплаты'
+        );
+        $runner->assertNull($draft->norm(), 'ноль в норму не пишется и без оплаты');
+
+        // Пустое поле нормы без оплаты — это «день не оплачивался», а не ноль (записка, §10 п. 12).
+        $draft = self::draft([self::row(payment: '0')]);
+        $runner->assertSame([], $draft->errors(), 'пустая норма без оплаты — не находка');
         $runner->assertNull($draft->norm(), 'пустая норма — NULL, а не ноль');
 
-        // Норма есть, а платить некому: нормы у дня всё равно нет (записка, §10 п. 3).
+        // Норма есть, а платить некому: нормы у дня всё равно нет (записка, §10 п. 3, решение 123).
         $draft = self::draft([self::row(payment: '0')], '1000');
         $runner->assertSame(false, $draft->paid(), 'никто не платил');
         $runner->assertNull($draft->norm(), 'норма без оплаты не сохраняется');
@@ -155,14 +187,14 @@ final class DaySaveChecks
         $draft = self::draft([
             self::row(),
             self::row('Петров', 'Пётр', 'В отпуске', '8', '0', '0'),
-        ]);
+        ], '1000');
         $write = $draft->writeRows();
         $runner->assertSame(2, count($write), 'строки дня — все до одной');
         $runner->assertSame(0, $write[1]['Время'], 'часы отпускника — не работа: время ноль');
         $runner->assertSame(true, $draft->worked(), 'отпускник не мешает работе');
 
         // «24 ч 30 мин» — находка, а не запись (в v2 такое уезжало в базу как 1470 минут).
-        $draft = self::draft([self::row(hours: '24', minutes: '30', payment: '0')], '0');
+        $draft = self::draft([self::row(hours: '24', minutes: '30', payment: '0')]);
         $runner->assertSame(
             ['Иванов Иван: при 24 часах минут быть не может — только 0.'],
             $draft->errors(),
@@ -171,7 +203,7 @@ final class DaySaveChecks
         $runner->assertSame([], $draft->writeRows(), 'время с находкой не считается: день остаётся без работы');
 
         // Чужой статус: в базу он не влез бы, а сюда приходит с любой страницы.
-        $draft = self::draft([self::row(status: 'На гастролях')]);
+        $draft = self::draft([self::row(status: 'На гастролях')], '1000');
         $runner->assertSame(
             ['Иванов Иван: статус «На гастролях» не из списка статусов группы.'],
             $draft->errors(),
@@ -179,17 +211,17 @@ final class DaySaveChecks
         );
 
         // Незнакомый музыкант и повтор строки: состав формы серверу не указ, он сверяется с группой.
-        $draft = self::draft([self::row('Сидоров', 'Сидор')]);
+        $draft = self::draft([self::row('Сидоров', 'Сидор')], '1000');
         $runner->assertSame(
             ['Сидоров Сидор: такого музыканта в этой группе нет.'],
             $draft->errors(),
             'музыканта нет в группе — находка'
         );
-        $draft = self::draft([self::row(), self::row()]);
+        $draft = self::draft([self::row(), self::row()], '1000');
         $runner->assertSame(['Иванов Иван: строка повторяется.'], $draft->errors(), 'повтор строки — находка');
 
         // Строки идут подряд с нуля: дыра в нумерации значит, что страница старше списка группы.
-        $post = self::post([self::row()]);
+        $post = self::post([self::row()], '1000');
         foreach (self::row('Петров', 'Пётр') as $field => $value) {
             $post['r2_' . $field] = $value;
         }
@@ -216,7 +248,7 @@ final class DaySaveChecks
         );
         $runner->assertSame([], $draft->writeRows(), 'пустая форма — ни одной строки на запись');
 
-        $post = self::post([self::row()]);
+        $post = self::post([self::row()], '1000');
         unset($post['r0_Минуты']);
         $draft = DaySave::read(
             $post,
@@ -237,7 +269,7 @@ final class DaySaveChecks
         );
 
         // Числа: часы, минуты, оплата и норма проверяются, а не приводятся `(int)`, как в v2.
-        $draft = self::draft([self::row(hours: '25', minutes: '7')]);
+        $draft = self::draft([self::row(hours: '25', minutes: '7')], '1000');
         $runner->assertSame(
             ['Иванов Иван: часы — целое число от 0 до 24.', 'Иванов Иван: минуты — 0, 5 … 55.'],
             $draft->errors(),
@@ -259,7 +291,7 @@ final class DaySaveChecks
 
         // Предел — тот же у оплаты и у нормы, и проверка у обоих «строго меньше» (решение 122):
         // число на единицу меньше предела годится, а сам предел — нет.
-        $draft = self::draft([self::row(payment: (string) (self::MONEY_LIMIT - 1))]);
+        $draft = self::draft([self::row(payment: (string) (self::MONEY_LIMIT - 1))], '1000');
         $runner->assertSame([], $draft->errors(), 'оплата на рубль меньше предела — годится');
         $draft = self::draft([self::row(payment: (string) self::MONEY_LIMIT)]);
         $runner->assertSame(
@@ -270,13 +302,13 @@ final class DaySaveChecks
 
         $draft = self::draft([self::row()], 'сто');
         $runner->assertSame(
-            ['Норма оплаты — целое число рублей от 0 и меньше ' . self::MONEY_LIMIT . '.'],
+            ['Норма оплаты — целое число больше нуля, но меньше ' . self::MONEY_LIMIT . '.'],
             $draft->errors(),
             'норма не числом — находка'
         );
         $draft = self::draft([self::row()], (string) self::MONEY_LIMIT);
         $runner->assertSame(
-            ['Норма оплаты — целое число рублей от 0 и меньше ' . self::MONEY_LIMIT . '.'],
+            ['Норма оплаты — целое число больше нуля, но меньше ' . self::MONEY_LIMIT . '.'],
             $draft->errors(),
             'норма в самый предел — находка: предел у неё тот же, что у оплаты'
         );
@@ -284,10 +316,10 @@ final class DaySaveChecks
         // Комментарий: считается знаками, а не байтами (колонка в utf8).
         $runner->assertSame(
             [],
-            self::draft([self::row()], '', str_repeat('я', self::COMMENT_LIMIT))->errors(),
+            self::draft([self::row()], '1000', str_repeat('я', self::COMMENT_LIMIT))->errors(),
             'комментарий ровно по длине колонки — не находка'
         );
-        $draft = self::draft([self::row()], '', str_repeat('я', self::COMMENT_LIMIT + 1));
+        $draft = self::draft([self::row()], '1000', str_repeat('я', self::COMMENT_LIMIT + 1));
         $runner->assertSame(
             ['Комментарий длиннее, чем помещается: 300 знаков, а в нём 301.'],
             $draft->errors(),

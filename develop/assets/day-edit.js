@@ -29,6 +29,14 @@
  *
  * The payment is copied to the selected rows one second after the last keystroke, as in v2:
  * a sum is typed digit by digit, and rewriting every selected row after each digit is pointless.
+ *
+ * The payment column and the norm field are not always there: for a group without a norm they
+ * are absent from the page (decision 123), and the payment field of the bottom row goes with
+ * them. So the script asks the row for the field instead of taking its presence for granted -
+ * where there is no payment field the rules of the hours and of the status still hold, and the
+ * bottom row is drawn without one. No column is addressed by its number here: the columns before
+ * the hours are the same with the payment column and without it, and the payment cell is the
+ * last one in the row (decision 123).
  */
 (function () {
     'use strict';
@@ -73,6 +81,20 @@
 
     function checkbox(row) {
         return row.querySelector('input[type="checkbox"]');
+    }
+
+    // The payment column may be absent (decision 123): the rules that only concern the hours and
+    // the status still apply there, and the bottom row is drawn without a payment field.
+    function hasPayment() {
+        var i;
+
+        for (i = 0; i < rows.length; i++) {
+            if (field(rows[i], 'payment') !== null) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     function isIgnored(row) {
@@ -182,7 +204,10 @@
         var ok = isOk(row);
         var full;
 
-        if (hours === null || minutes === null || payment === null) {
+        // The payment field is allowed to be absent (decision 123): a row of a group without a
+        // norm has hours and minutes and nothing to pay. Returning here would leave its hours
+        // and its checkbox untouched, so the rule is cut to the two fields the row always has.
+        if (hours === null || minutes === null) {
             return;
         }
 
@@ -191,14 +216,20 @@
         // is to promise something that is not going to be saved.
         if (!ok) {
             hours.value = '0';
-            payment.value = '';
+
+            if (payment !== null) {
+                payment.value = '';
+            }
         }
 
         full = Number(hours.value) === MAX_HOURS;
 
         hours.disabled = !ok;
         minutes.disabled = !ok || full;
-        payment.disabled = !ok;
+
+        if (payment !== null) {
+            payment.disabled = !ok;
+        }
 
         if (box !== null) {
             box.disabled = !ok;
@@ -426,6 +457,9 @@
         bottomRow = document.createElement('tr');
         bottomRow.className = 'table_bottom';
 
+        // The word cell spans the four columns before the hours, the hours, the minutes and the
+        // payment - the same count with the payment column and without it, because that column is
+        // the last one (decision 123).
         words = document.createElement('td');
         words.colSpan = 4;
         words.appendChild(document.createTextNode(word('select', 'Select: ')));
@@ -456,19 +490,23 @@
         cell.appendChild(bottomMinutes);
         bottomRow.appendChild(cell);
 
-        bottomPayment = document.createElement('input');
-        bottomPayment.type = 'number';
-        bottomPayment.min = '0';
+        // The payment field of the bottom row fills the payment column: there is no column for it
+        // to fill when the group has no norm (decision 123), so the field is drawn only there.
+        if (hasPayment()) {
+            bottomPayment = document.createElement('input');
+            bottomPayment.type = 'number';
+            bottomPayment.min = '0';
 
-        if (MONEY_LIMIT !== null) {
-            bottomPayment.max = MONEY_LIMIT;
+            if (MONEY_LIMIT !== null) {
+                bottomPayment.max = MONEY_LIMIT;
+            }
+            bottomPayment.addEventListener('change', applyBottomPayment);
+            bottomPayment.addEventListener('input', schedulePayment);
+            cell = document.createElement('td');
+            cell.appendChild(bottomPayment);
+            cell.appendChild(document.createTextNode(word('ruble', 'RUB')));
+            bottomRow.appendChild(cell);
         }
-        bottomPayment.addEventListener('change', applyBottomPayment);
-        bottomPayment.addEventListener('input', schedulePayment);
-        cell = document.createElement('td');
-        cell.appendChild(bottomPayment);
-        cell.appendChild(document.createTextNode(word('ruble', 'RUB')));
-        bottomRow.appendChild(cell);
 
         body.appendChild(bottomRow);
 

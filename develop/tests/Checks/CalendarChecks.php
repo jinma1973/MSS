@@ -538,9 +538,22 @@ final class CalendarChecks
         return new DateTimeImmutable($date);
     }
 
+    /**
+     * Норма из базы по правилу решения 121: ноль (и меньше) — это «нормы нет», то есть `NULL`.
+     *
+     * Своим счётом, а не зовом DayRepository: проверка, которая зовёт тот же класс, что и страница,
+     * повторила бы его ответ и осталась бы зелёной при любой ошибке в нём. Правило записано здесь
+     * заново, и клетка календаря сверяется с ним, а не с тем, что вернул репозиторий.
+     */
     private static function norm(mixed $value): ?float
     {
-        return $value === null || $value === '' ? null : (float) $value;
+        if ($value === null || $value === '') {
+            return null;
+        }
+
+        $norm = (float) $value;
+
+        return $norm > 0.0 ? $norm : null;
     }
 
     /**

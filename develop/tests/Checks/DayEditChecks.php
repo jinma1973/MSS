@@ -83,6 +83,7 @@ final class DayEditChecks
         // Это одна ошибка, а не обвал всего прогона, поэтому случай ловится и печатается.
         try {
             self::form($runner);
+            self::norm($runner);
             self::markup($runner);
             self::dayLink($runner);
         } catch (Throwable $e) {
@@ -271,6 +272,9 @@ final class DayEditChecks
         $runner->assertSame($statuses, $data['statuses'], 'статусы — из таблицы «Статусы»');
         // Предел денег приходит из настроек тем же путём, что шаг минут: разметка его не выдумывает.
         $runner->assertSame(self::MONEY_LIMIT, $data['moneyLimit'], 'предел денег — числом из настроек');
+        // Признак «деньги показывать» — из данных, а не из разметки: у дня с нормой и оплатой
+        // столбец оплаты и поле нормы на месте (решение 123).
+        $runner->assertSame(true, $data['showMoney'], 'у дня с нормой и оплатой деньги на месте');
 
         // Заголовок — словами v2 (edit_day.php): тот же, что на экране дня, и рядом слово
         // «отменить», а не «Правка работы группы». Слова записаны здесь заново, а не собраны
@@ -312,7 +316,11 @@ final class DayEditChecks
         $runner->assertSame('ОК', $emptyForm[0]['Статус'], 'статус — из карточки');
         $runner->assertSame(0, $emptyForm[0]['Часы'], 'времени нет — ноль часов');
         $runner->assertSame('', $emptyForm[0]['Оплата'], 'оплаты нет — поле пустое');
-        $runner->assertSame('', $empty['norm'], 'нормы нет — поле пустое');
+        // Своей нормы у дня нет, и поле открывается нормой группы (решение 123): человек видит,
+        // по чему день будет посчитан, и не набирает норму заново. У группы с нормой деньги
+        // на месте и в пустом дне: норма есть — есть и по чему считать.
+        $runner->assertSame('1000', $empty['norm'], 'своей нормы нет — поле открывается нормой группы');
+        $runner->assertSame(true, $empty['showMoney'], 'у группы с нормой деньги на месте и в пустом дне');
         $runner->assertSame('', $empty['comment'], 'комментария нет — поле пустое');
 
         // День вне окна: форма работает всё равно, но над ней стоит слово.
@@ -329,6 +337,96 @@ final class DayEditChecks
             self::MONEY_LIMIT
         );
         $runner->assertSame(self::EXPIRED_WORDS, $expired['warning'], 'день вне окна — слово над формой');
+    }
+
+    /**
+     * Норма дня и колонка оплаты — правила решений 121 и 123 (шаг 2 плана, sql-layer/11).
+     *
+     * Правила записаны здесь заново, а не выведены из данных: своя норма сильнее групповой,
+     * подстановка бывает только там, где своей нормы нет, ноль в любой из двух колонок — не норма,
+     * и деньги скрываются только там, где ни у группы, ни у дня ничего нет.
+     *
+     * Строки дня и строка дня здесь выдуманы: в копии может не найтись ни группы без нормы, ни дня
+     * с нулём в норме, а правило от этого не меняется (решение 70 — такие случаи только читаются).
+     */
+    private static function norm(CheckRunner $runner): void
+    {
+        $runner->group('Форма правки: норма дня и колонка оплаты');
+
+        $statuses = ['ОК', 'В отпуске'];
+        $musicians = [['Фамилия' => 'Иванов', 'Имя' => 'Иван', 'Статус' => 'ОК', 'Учёт' => 1]];
+
+        // Строки дня: одна с оплатой и одна без — оплата считается по строкам, а не по норме.
+        $paid = [['Фамилия' => 'Иванов', 'Имя' => 'Иван', 'Учёт' => 1, 'Статус' => 'ОК', 'Время' => 600, 'Оплата' => '5000']];
+        $free = [['Фамилия' => 'Иванов', 'Имя' => 'Иван', 'Учёт' => 1, 'Статус' => 'ОК', 'Время' => 600, 'Оплата' => 0]];
+
+        $withNorm = ['Инструмент' => 'скрипки', 'Instrument' => 'skripki', 'Ирм' => 'скрипок', 'НормаОплаты' => 1000.0];
+        $noNorm = ['Инструмент' => 'скрипки', 'Instrument' => 'skripki', 'Ирм' => 'скрипок', 'НормаОплаты' => null];
+        $day = static fn (?float $norm): array => ['НормаОплаты' => $norm, 'Комментарий' => ''];
+
+        // Своей нормы у дня нет — поле открывается нормой группы.
+        $substituted = self::edit($withNorm, null, [], $musicians, $statuses);
+        $runner->assertSame('1000', $substituted['norm'], 'своей нормы нет — поле открывается нормой группы');
+
+        // Своя норма дня сильнее групповой и ничем не заменяется.
+        $own = self::edit($withNorm, $day(1500.0), $free, $musicians, $statuses);
+        $runner->assertSame('1500', $own['norm'], 'своя норма дня — как есть, групповая её не заменяет');
+
+        // Ноль в базе — не норма (решение 121): он читается как «нормы нет», и поле открывается
+        // нормой группы.
+        $zero = self::edit($withNorm, $day(0.0), $free, $musicians, $statuses);
+        $runner->assertSame('1000', $zero['norm'], 'ноль в базе — не норма: поле открывается нормой группы');
+
+        // Группа без нормы и день без денег: ни колонки оплаты, ни поля нормы (решение 123).
+        $hidden = self::edit($noNorm, null, [], $musicians, $statuses);
+        $runner->assertSame(false, $hidden['showMoney'], 'группа без нормы и день без денег — деньги скрыты');
+        $runner->assertSame('', $hidden['norm'], 'подставлять нечего — поле пустое');
+
+        // Ноль в оплате — не оплата: строки с нулём денег не показывают (§13, п. 5).
+        $zeroPaid = self::edit($noNorm, $day(null), $free, $musicians, $statuses);
+        $runner->assertSame(false, $zeroPaid['showMoney'], 'ноль в оплате — не оплата: деньги остаются скрытыми');
+
+        // Группа без нормы, но за день кому-то заплатили: деньги на месте, а поле открывается пустым —
+        // подставлять нечего, и такой день нельзя сохранить без нормы (решение 121). Ноль в колонке
+        // нормы у такого дня читается так же, как NULL: нормы нет.
+        $paidNoNorm = self::edit($noNorm, $day(null), $paid, $musicians, $statuses);
+        $runner->assertSame(true, $paidNoNorm['showMoney'], 'у дня с оплатой деньги на месте и без нормы группы');
+        $runner->assertSame('', $paidNoNorm['norm'], 'нормы группы нет — поле открывается пустым');
+        $paidZeroNorm = self::edit($noNorm, $day(0.0), $paid, $musicians, $statuses);
+        $runner->assertSame(true, $paidZeroNorm['showMoney'], 'ноль в норме дня не отменяет оплату: деньги на месте');
+        $runner->assertSame('', $paidZeroNorm['norm'], 'ноль в норме дня — поле пустое: подставлять нечего');
+
+        // Группа без нормы, но у дня своя норма: деньги на месте, и поле показывает её как есть.
+        $ownNoNorm = self::edit($noNorm, $day(1500.0), $free, $musicians, $statuses);
+        $runner->assertSame(true, $ownNoNorm['showMoney'], 'у дня со своей нормой деньги на месте и без нормы группы');
+        $runner->assertSame('1500', $ownNoNorm['norm'], 'своя норма дня без нормы группы — как есть');
+    }
+
+    /**
+     * Сборка формы правки для случаев о норме: те же аргументы и в том же порядке, что у страницы.
+     *
+     * @param array{Инструмент: string, Instrument: string, Ирм: string, НормаОплаты: float|null} $group
+     * @param array<string, mixed>|null $dayRow
+     * @param list<array<string, mixed>> $rows
+     * @param list<array<string, mixed>> $musicians
+     * @param list<string> $statuses
+     *
+     * @return array<string, mixed>
+     */
+    private static function edit(array $group, ?array $dayRow, array $rows, array $musicians, array $statuses): array
+    {
+        return DayController::editData(
+            $group,
+            '2026-12-08',
+            self::TODAY,
+            $dayRow,
+            $rows,
+            $musicians,
+            $statuses,
+            self::MINUTE_STEP,
+            self::EDIT_WINDOW_DAYS,
+            self::MONEY_LIMIT
+        );
     }
 
     private static function markup(CheckRunner $runner): void
@@ -358,6 +456,7 @@ final class DayEditChecks
             'comment' => 'тест',
             'csrf' => self::CSRF,
             'moneyLimit' => self::MONEY_LIMIT,
+            'showMoney' => true,
         ]);
 
         // Имя tbl и данные латиницей — то, по чему форму находит скрипт (assets/day-edit.js).
@@ -376,6 +475,9 @@ final class DayEditChecks
             str_contains($html, '<td colspan="2">Время работы</td>'),
             'часы и минуты — под одним заголовком, как в v2'
         );
+        // Столбец оплаты у дня с деньгами на месте: без него не видно ни оплаты, ни того,
+        // что день вообще оплачен (решение 123).
+        $runner->assertTrue(str_contains($html, '<td>Оплата</td>'), 'у дня с деньгами столбец оплаты на месте');
         $runner->assertTrue(str_contains($html, 'data-day-row'), 'строка формы помечена для скрипта');
         $runner->assertTrue(str_contains($html, '<select name="r0_Статус" data-field="status">'), 'статус — списком');
         $runner->assertTrue(str_contains($html, '<select name="r0_Часы" data-field="hours">'), 'часы — списком');
@@ -486,6 +588,7 @@ final class DayEditChecks
             'comment' => 'без ошибок не бывает',
             'csrf' => self::CSRF,
             'moneyLimit' => self::MONEY_LIMIT,
+            'showMoney' => true,
             'errors' => ['Строка формы r0: оплата — целое число рублей от 0 и меньше ' . self::MONEY_LIMIT . '.'],
         ]);
 
@@ -509,6 +612,56 @@ final class DayEditChecks
             false,
             str_contains($html, 'День не сохранён'),
             'без находок слова о них нет'
+        );
+
+        // Группа без нормы и день без денег: ни колонки оплаты, ни поля нормы (решение 123).
+        // Случай отличается от $html одним признаком: строки и всё прочее на месте.
+        $bare = $view->renderPartial('day/edit.php', [
+            'title' => 'Работа группы скрипок во вторник, 8 декабря 2026 г.',
+            'dayUrl' => '/day/skripki/2026-12-08',
+            'warning' => null,
+            'rows' => [
+                [
+                    'Фамилия' => 'Иванов',
+                    'Имя' => 'Иван',
+                    'Статус' => 'ОК',
+                    'Часы' => 22,
+                    'Минуты' => 25,
+                    'ЧасыВарианты' => range(0, 24),
+                    'МинутыВарианты' => self::MINUTES,
+                    'Оплата' => '',
+                    'Класс' => '',
+                ],
+            ],
+            'statuses' => ['ОК', 'В отпуске'],
+            'norm' => '',
+            'comment' => 'тест',
+            'csrf' => self::CSRF,
+            'moneyLimit' => self::MONEY_LIMIT,
+            'showMoney' => false,
+        ]);
+
+        $runner->assertSame(false, str_contains($bare, '<td>Оплата</td>'), 'без денег столбца оплаты нет');
+        $runner->assertSame(false, str_contains($bare, 'data-field="payment"'), 'и поля оплаты в строках нет');
+        $runner->assertSame(false, str_contains($bare, 'name="r0_Оплата"'), 'поля оплаты нет ни одним именем');
+        $runner->assertSame(false, str_contains($bare, 'name="norm"'), 'и поля нормы нет');
+        $runner->assertSame(false, str_contains($bare, 'Норма оплаты:'), 'и надписи к нему тоже нет');
+        $runner->assertSame(false, str_contains($bare, '₽/час'), 'и размерности нормы нет');
+        // Остальная форма от этого не меняется: время, статус, комментарий, кнопка и отметка — на месте.
+        $runner->assertTrue(str_contains($bare, '<td colspan="2">Время работы</td>'), 'заголовок времени остаётся');
+        $runner->assertTrue(str_contains($bare, '<select name="r0_Статус" data-field="status">'), 'статус остаётся');
+        $runner->assertTrue(str_contains($bare, '<select name="r0_Часы" data-field="hours">'), 'часы остаются');
+        $runner->assertTrue(
+            str_contains($bare, '<textarea name="comment" rows="5" cols="80">'),
+            'комментарий остаётся'
+        );
+        $runner->assertTrue(
+            str_contains($bare, '<button type="submit">Сохранить в базе данных</button>'),
+            'кнопка записи остаётся'
+        );
+        $runner->assertTrue(
+            str_contains($bare, '<input name="_csrf" type="hidden" value="' . self::CSRF . '">'),
+            'защитная отметка остаётся'
         );
     }
 
@@ -674,6 +827,37 @@ final class DayEditChecks
                 'класс ' . $class . ' — вешает скрипт'
             );
         }
+
+        // Столбца оплаты на странице может не быть (решение 123), а скрипт один на оба случая:
+        // он спрашивает строку о поле, а не берёт его наличие на веру. Сверяется не только
+        // имя поля, но и то, что при пропавшей колонке живут правила часов и статуса, а нижняя
+        // строка обходится без поля оплаты. Проверка словом в обоих файлах сразу — тот же приём,
+        // что и со словами нижней строки: пропавшая половина правила здесь молчит, а не падает.
+        $runner->assertTrue(
+            str_contains($script, 'function hasPayment()'),
+            'скрипт умеет спрашивать, есть ли колонка оплаты'
+        );
+        $runner->assertTrue(
+            str_contains($script, 'if (hasPayment())'),
+            'поле оплаты нижней строки рисуется только при живой колонке'
+        );
+        $runner->assertTrue(
+            str_contains($script, 'if (payment !== null)'),
+            'правило строки не требует поля оплаты'
+        );
+        // Ни один столбец не адресуется номером: столбцов перед часами одинаково и с колонкой
+        // оплаты, и без неё, а клетка оплаты — последняя в строке (решение 123). Отсчёт по номерам
+        // прошёл бы, пока колонка есть, и молча съехал бы на день группы без нормы.
+        $runner->assertSame(
+            false,
+            str_contains($script, 'cells['),
+            'столбцы не адресуются номерами'
+        );
+        $runner->assertSame(
+            false,
+            str_contains($script, 'cellIndex'),
+            'и по счёту клеток тоже'
+        );
     }
 
     /**

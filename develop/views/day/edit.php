@@ -44,6 +44,13 @@ use App\Support\View\Format;
  * тут не помогал (решение 116). Заголовок страницы — словами v2: тот же, что
  * на экране дня, и рядом ссылка «отменить» (собирает его DayController).
  *
+ * У группы без нормы (`Группы.НормаОплаты IS NULL`) на форме нет ни столбца оплаты, ни поля нормы
+ * (решение 123), и решает это не разметка, а знак `showMoney`, собранный сервером: колонка и поле
+ * прячутся только у дня, у которого нет своей нормы и нет оплаты; у дня с нормой или с оплатой
+ * они на месте, а поле нормы открывается пустым — подставлять нечего (решение 121). Убранное
+ * поле не уезжает в запрос вовсе, и это то, что нужно: норма у такого дня и так `NULL`, а оплат нет.
+ * Скрипт при отсутствующей колонке не ломается и столбцы по номерам не размечает (решение 123).
+ *
  * @var string $title
  * @var string $dayUrl
  * @var string|null $warning
@@ -52,6 +59,7 @@ use App\Support\View\Format;
  * @var string $norm
  * @var string $comment
  * @var int $moneyLimit
+ * @var bool $showMoney
  * @var string $csrf
  * @var list<string>|null $errors
  */
@@ -82,7 +90,10 @@ use App\Support\View\Format;
 <td>Имя</td>
 <td>Статус</td>
 <td colspan="2">Время работы</td>
+<?php if ($showMoney): ?>
+<?php // Столбца оплаты нет у группы без нормы (решение 123) — вместе с ним уходит и поле нормы ниже ?>
 <td>Оплата</td>
+<?php endif; ?>
 </tr>
 </thead>
 <tbody>
@@ -94,9 +105,11 @@ use App\Support\View\Format;
 <td><select name="r<?= (int) $index ?>_Статус" data-field="status"><?php foreach ($statuses as $status): ?><option value="<?= e($status) ?>"<?= $status === $row['Статус'] ? ' selected' : '' ?>><?= e($status) ?></option><?php endforeach; ?></select></td>
 <td><select name="r<?= (int) $index ?>_Часы" data-field="hours"><?php foreach ($row['ЧасыВарианты'] as $hours): ?><option value="<?= (int) $hours ?>"<?= $hours === $row['Часы'] ? ' selected' : '' ?>><?= e(Format::hoursWord((int) $hours)) ?></option><?php endforeach; ?></select></td>
 <td><select name="r<?= (int) $index ?>_Минуты" data-field="minutes"><?php foreach ($row['МинутыВарианты'] as $minutes): ?><option value="<?= (int) $minutes ?>"<?= $minutes === $row['Минуты'] ? ' selected' : '' ?>><?= e(Format::minutesWord((int) $minutes)) ?></option><?php endforeach; ?></select></td>
+<?php if ($showMoney): ?>
 <?php // Клетка запрещает перенос: знак рубля остаётся справа от значения (решение 116) ?>
 <?php // Предел и целость — из настройки и из решения 122: число здесь не пишется (§16) ?>
 <td class="money"><input name="r<?= (int) $index ?>_Оплата" type="number" min="0" max="<?= (int) $moneyLimit ?>" step="1" data-field="payment" value="<?= e($row['Оплата']) ?>">₽</td>
+<?php endif; ?>
 </tr>
 <?php endforeach; ?>
 </tbody>
@@ -105,7 +118,10 @@ use App\Support\View\Format;
 <?php // Размеры полей нормы и комментария — v2 (edit_day.php): у нормы их нет, у комментария 5 строк по 80 знаков ?>
 <?php // Поле и размерность — одно целое: перенос между ними запрещён правилом .money (решение 116) ?>
 <?php // Неразрывный пробел здесь не помогает: перенос разрешён на границе поля, до пробела, а не по нему ?>
+<?php // Поля нормы у группы без нормы нет (решение 123): и подписи тоже — пустая подпись обещала бы поле ?>
+<?php if ($showMoney): ?>
 <p>Норма оплаты: <span class="money"><input name="norm" type="number" min="0" max="<?= (int) $moneyLimit ?>" step="1" value="<?= e($norm) ?>"> ₽/час</span></p>
+<?php endif; ?>
 <p>Комментарий:</p>
 <p><textarea name="comment" rows="5" cols="80"><?= e($comment) ?></textarea></p>
 <?php // Кнопка — слова v2 (edit_day.php) буквально: ими же отвечает и запись дня ?>
