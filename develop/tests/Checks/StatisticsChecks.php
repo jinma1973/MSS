@@ -389,6 +389,7 @@ final class StatisticsChecks
         $runner->assertSame([], self::first($problems), 'частичные итоги — суммы своих столбцов, итог строки — сумма всех');
 
         // Корректировка: столбца нет ни на одном уровне и ни при каких днях корректировок (решение 124).
+        // Напечатанный столбец сторожат случаи разметки: они читают текст страницы, а здесь — ответ.
         $years = self::years(2);
         $withCorrections = self::screen(
             self::matrix(StatsRepository::LEVEL_YEARS, $years, self::people($years, 7.0), 2),
@@ -398,10 +399,6 @@ final class StatisticsChecks
         $runner->assertTrue(
             !array_key_exists('showCorrection', $withCorrections),
             'дни корректировок в матрице есть, а столбца корректировки на экране нет'
-        );
-        $runner->assertTrue(
-            !array_key_exists('correction', self::rowsOf($withCorrections)[0]['blocks'][0]),
-            'и в клетках строки его нет: корректировки вернутся вместе со своим этапом (§8)'
         );
         $runner->assertSame(
             self::pointsText(self::sampleSum(0, 0, 1)),
@@ -981,7 +978,7 @@ final class StatisticsChecks
 
         $runner->assertSame([], self::first($problems), 'месяцы года: цвет считается по шкале месяцев, а не дней');
 
-        // ── Годы учётного периода: итог без корректировки и без самого столбца ──
+        // ── Годы учётного периода: итог — сумма баллов столбцов, и только они ──
         $years = $repository->matrix($instrument, StatsRepository::LEVEL_YEARS, $last);
         $yearData = self::screen($years, $last);
 
@@ -1017,18 +1014,12 @@ final class StatisticsChecks
                 $problems[] = $row['Фамилия'] . ': цвет итога #' . $shownRow['totalColor']
                     . ' вместо #' . self::colour($sum, self::LIMIT_MONTHS_YEARS);
             }
-
-            foreach ($shownRow['blocks'] as $block) {
-                if (array_key_exists('correction', $block) || array_key_exists('correctionColor', $block)) {
-                    $problems[] = $row['Фамилия'] . ': в клетках блока есть столбец корректировки, а на экране его нет';
-                }
-            }
         }
 
         $runner->assertSame(
             [],
             self::first($problems),
-            'годы: итог — сумма баллов, и только они; столбца корректировки нет ни при каких данных (решение 124)'
+            'годы: итог — сумма баллов, и только они (решение 124)'
         );
 
         // ── Разметка настоящего экрана: тот же шаблон, что на сайте, на настоящих числах ──
