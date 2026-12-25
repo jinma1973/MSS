@@ -711,7 +711,7 @@ final class DayEditChecks
         $found = [];
         preg_match_all('/name="(r0_[^"]+)"/', $bare, $found);
         /** @var list<string> $names */
-        $names = array_values(array_unique($found[1] ?? []));
+        $names = array_values(array_unique($found[1]));
         $runner->assertSame(5, count($names), 'в форме без денег у строки пять полей');
         $runner->assertSame(false, in_array('r0_Оплата', $names, true), 'оплаты среди них нет');
 
