@@ -202,7 +202,9 @@ final class DayController
      *      та же форма, но собранная заново из базы: набранное не сохранено и об этом сказано прямо —
      *      запрос, который не признан своим, разбирать нельзя;
      *   3. разбор формы и все проверки — в `DaySave`: в контроллере правил нет, чтобы они
-     *      не разъехались с тем, что проверяют случаи в прогоне;
+     *      не разъехались с тем, что проверяют случаи в прогоне. Чего разбор потребует от формы,
+     *      решается по самой форме: у дня без денег колонки оплаты не печатается, и тогда
+     *      разбор полей оплаты не требует вовсе (`moneyShown` → `DaySave::read`);
      *   4. находки есть — та же форма с набранным и со словами, и ни одной записи в базе. Ответ
      *      на такой запрос — 400, а не 200: запрос не принят, и это видно и человеку, и проверке;
      *   5. находок нет — одна транзакция в `DayWriter`. Беда из неё летит наверх: откат сделан
@@ -243,15 +245,25 @@ final class DayController
         // (решение 122): оплата строки, норма дня и норма группы проверяются одним числом.
         $moneyLimit = $settings->int('input.money_limit');
 
+        // Строка дня и строки дня читаются один раз и до всякого разбора: по ним считается,
+        // печатает ли форма деньги, а по этому признаку — спрашивать ли у запроса поля оплаты
+        // (решение 123). Тем же числом дня потом отвечает и страница правки.
+        $dayRow = $days->dayRow($instrument, $date);
+        $dayRows = $days->dayForEdit($instrument, $date);
+        $showMoney = self::moneyShown($group, $dayRow, $dayRows);
+
         if (!Csrf::check($_POST['_csrf'] ?? null)) {
-            // День читается заново, а не берётся из запроса: запрос, который не признан своим,
-            // разбирать нельзя — ни одной строки из него в форме не остаётся.
+            // День берётся прочитанным выше, а не из запроса: запрос, который не признан своим,
+            // разбирать нельзя — ни одной строки из него в форме не остаётся, и отметить день
+            // в базе он тоже ничего не может. Чтение дня до проверки отметки ничего не решает
+            // и ничего не меняет: строка и строки дня нужны уже затем, чтобы понять, спрашивать
+            // ли у запроса поля оплаты.
             $again = self::editData(
                 $group,
                 $date,
                 DateText::today(),
-                $days->dayRow($instrument, $date),
-                $days->dayForEdit($instrument, $date),
+                $dayRow,
+                $dayRows,
                 $musicians->all($instrument),
                 $musicians->statuses(),
                 $minutesStep,
@@ -270,7 +282,8 @@ final class DayController
             $musicians->all($instrument),
             $days->commentLimit(),
             $minutesStep,
-            $moneyLimit
+            $moneyLimit,
+            $showMoney
         );
 
         if ($draft->hasErrors()) {
@@ -543,7 +556,7 @@ final class DayController
             // из строк, а не из нормы.
             'norm' => self::machineNumber($ownNorm ?? $groupNorm),
             'comment' => $dayRow === null ? '' : (string) ($dayRow['Комментарий'] ?? ''),
-            'showMoney' => self::moneyColumn($groupNorm, $ownNorm !== null || self::anyPayment($rows)),
+            'showMoney' => self::moneyShown($group, $dayRow, $rows),
         ];
     }
 
@@ -667,6 +680,31 @@ final class DayController
                 ($draft->normText() !== '' && (float) $draft->normText() > 0.0) || $draft->paid()
             ),
         ];
+    }
+
+    /**
+     * Показывать ли деньги в форме этого дня — правило решения 123, одно на чтение и на запись.
+     *
+     * Считается по тому, что лежит в базе: норма группы, своя норма дня и оплата строк дня.
+     * Тем же счётом решается и что форма напечатает (`editData`, `saveData`), и чего она потребует
+     * при сохранении (`DaySave::read`): у дня без денег колонки оплаты нет, поля оплаты в запросе
+     * тоже нет — и требовать его нельзя (что это так, стерегут `DaySaveChecks` и `DayEditChecks`).
+     *
+     * Своей нормой считается только та, что стоит в базе и больше нуля: после правки дня день без
+     * денег снова становится днём без денег, и колонка прячется опять (решение 121).
+     *
+     * @param array{Инструмент: string, Instrument: string, Ирм: string, НормаОплаты: float|null} $group
+     * @param array<string, mixed>|null $dayRow строка дня из базы, NULL — строки нет
+     * @param list<array<string, mixed>> $rows строки дня (DayRepository::dayForEdit): оплата сырая
+     */
+    public static function moneyShown(array $group, ?array $dayRow, array $rows): bool
+    {
+        $ownNorm = $dayRow === null ? null : self::norm($dayRow['НормаОплаты'] ?? null);
+
+        return self::moneyColumn(
+            self::norm($group['НормаОплаты'] ?? null),
+            $ownNorm !== null || self::anyPayment($rows)
+        );
     }
 
     /**

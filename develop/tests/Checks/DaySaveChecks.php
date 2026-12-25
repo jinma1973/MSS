@@ -231,7 +231,8 @@ final class DaySaveChecks
             self::MUSICIANS,
             self::COMMENT_LIMIT,
             self::MINUTE_STEP,
-            self::MONEY_LIMIT
+            self::MONEY_LIMIT,
+            true
         );
         $runner->assertSame(
             ['Строки формы идут не подряд: страница устарела, обновите её.'],
@@ -256,7 +257,8 @@ final class DaySaveChecks
             self::MUSICIANS,
             self::COMMENT_LIMIT,
             self::MINUTE_STEP,
-            self::MONEY_LIMIT
+            self::MONEY_LIMIT,
+            true
         );
         $errors = $draft->errors();
         $runner->assertTrue(
@@ -266,6 +268,59 @@ final class DaySaveChecks
         $runner->assertTrue(
             in_array('Иванов Иван: минуты — 0, 5 … 55.', $errors, true),
             'без минут время не считается'
+        );
+
+        // Оплата — поле не всегдашнее: у группы без нормы и дня без денег колонки оплаты на форме
+        // нет, и поля оплаты в запросе тоже нет (решение 123). Требовать его нельзя — именно
+        // на этом и встал заказчик, сохраняя день у группы без нормы после выкладки шага 2.
+        $post = self::post([self::row()], '');
+        unset($post['r0_Оплата']);
+        $draft = DaySave::read(
+            $post,
+            self::STATUSES,
+            self::MUSICIANS,
+            self::COMMENT_LIMIT,
+            self::MINUTE_STEP,
+            self::MONEY_LIMIT,
+            false
+        );
+        $runner->assertSame([], $draft->errors(), 'без колонки оплаты форма без поля оплаты — не находка');
+        $runner->assertSame(false, $draft->paid(), 'в такой форме оплаты нет: никто не платил');
+        $runner->assertNull($draft->norm(), 'и нормы такому дню не пишется');
+        $runner->assertSame(
+            [['Фамилия' => 'Иванов', 'Имя' => 'Иван', 'Статус' => 'ОК', 'Время' => 1345, 'Оплата' => 0]],
+            $draft->writeRows(),
+            'оплата строки — ноль: ноль и есть «не платили» (решение 120)'
+        );
+
+        // Там, где колонка оплаты на форме есть, пропавшее поле — попрежнему находка: оно значит,
+        // что форма пришла не целиком. Одно и то же поле, один и тот же запрос — разница только
+        // в том, что форма напечатала.
+        $draft = DaySave::read(
+            $post,
+            self::STATUSES,
+            self::MUSICIANS,
+            self::COMMENT_LIMIT,
+            self::MINUTE_STEP,
+            self::MONEY_LIMIT,
+            true
+        );
+        $runner->assertTrue(
+            in_array(
+                'Строка формы r0: не хватает полей — Оплата.',
+                $draft->errors(),
+                true
+            ),
+            'с колонкой оплаты пропавшее поле — находка'
+        );
+
+        // Запрос, который в такую форму не помещался: оплата есть, а нормы нет. Не сохраняется —
+        // и это не смягчается: за день, за который заплатили, норма нужна (решение 121).
+        $draft = self::draft([self::row()], '', '', null, null, self::COMMENT_LIMIT, false);
+        $runner->assertSame(
+            ['Норма оплаты — целое число больше нуля, но меньше ' . self::MONEY_LIMIT . '.'],
+            $draft->errors(),
+            'оплата без нормы не сохраняется и там, где поля оплаты не было'
         );
 
         // Числа: часы, минуты, оплата и норма проверяются, а не приводятся `(int)`, как в v2.
@@ -553,7 +608,9 @@ final class DaySaveChecks
      * Разбор формы с выдуманными музыкантами и статусами — случай без базы.
      *
      * Своими значениями по умолчанию подставляются музыканты и статусы этой проверки;
-     * случай на копии присылает настоящие: разбор один и тот же, а данные разные.
+     * случай на копии присылает настоящие: разбор один и тот же, а данные разные. Последним
+     * доводом идёт признак «деньги на форме есть»: у группы без нормы колонки оплаты не бывает,
+     * и тогда поля оплаты от формы не спрашивают (решение 123).
      *
      * @param list<array<string, string>> $rows
      * @param list<array<string, mixed>>|null $musicians
@@ -565,7 +622,8 @@ final class DaySaveChecks
         string $comment = '',
         ?array $musicians = null,
         ?array $statuses = null,
-        int $limit = self::COMMENT_LIMIT
+        int $limit = self::COMMENT_LIMIT,
+        bool $moneyShown = true
     ): DayDraft {
         /** @var list<array<string, mixed>> $people */
         $people = $musicians ?? self::MUSICIANS;
@@ -578,7 +636,8 @@ final class DaySaveChecks
             $people,
             $limit,
             self::MINUTE_STEP,
-            self::MONEY_LIMIT
+            self::MONEY_LIMIT,
+            $moneyShown
         );
     }
 

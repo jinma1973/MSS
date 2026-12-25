@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace App\Tests\Checks;
 
 use App\Domain\Day\DayInput;
+use App\Domain\Day\DaySave;
 use App\Domain\Day\EditWindow;
 use App\Http\Controller\DayController;
 use App\Infrastructure\Database\DayRepository;
@@ -346,6 +347,9 @@ final class DayEditChecks
      * подстановка бывает только там, где своей нормы нет, ноль в любой из двух колонок — не норма,
      * и деньги скрываются только там, где ни у группы, ни у дня ничего нет.
      *
+     * Внизу те же данные отдаются счёту записи (`DayController::moneyShown`): и чтение, и запись
+     * обязаны считать деньги одним правилом — иначе форма без колонки оплаты не сохранится.
+     *
      * Строки дня и строка дня здесь выдуманы: в копии может не найтись ни группы без нормы, ни дня
      * с нулём в норме, а правило от этого не меняется (решение 70 — такие случаи только читаются).
      */
@@ -400,6 +404,42 @@ final class DayEditChecks
         $ownNoNorm = self::edit($noNorm, $day(1500.0), $free, $musicians, $statuses);
         $runner->assertSame(true, $ownNoNorm['showMoney'], 'у дня со своей нормой деньги на месте и без нормы группы');
         $runner->assertSame('1500', $ownNoNorm['norm'], 'своя норма дня без нормы группы — как есть');
+
+        // Тем же счётом решается и запись: `DayController::moneyShown` — то, что страница сохранения
+        // берёт по строке дня и строкам дня из базы и отдаёт разбору формы (`DaySave::read`). Спрятанные
+        // деньги значат, что полей оплаты и нормы в запросе не будет, и спрашивать их не с кого;
+        // показанные — что поля напечатаны, и их пропажа будет находкой.
+        $runner->assertSame(
+            false,
+            DayController::moneyShown($noNorm, null, []),
+            'день без денег: и на записи поля оплаты не спрашивают'
+        );
+        $runner->assertSame(
+            false,
+            DayController::moneyShown($noNorm, $day(null), $free),
+            'ноль в оплате — не оплата: и на записи деньги скрыты'
+        );
+        $runner->assertSame(
+            true,
+            DayController::moneyShown($noNorm, $day(null), $paid),
+            'у дня с оплатой — деньги на месте и на записи'
+        );
+        $runner->assertSame(
+            true,
+            DayController::moneyShown($withNorm, null, []),
+            'у группы с нормой деньги на месте и на записи'
+        );
+        // Признак записи и признак чтения — одно правило, а не два похожих: сверяются на тех же данных.
+        $runner->assertSame(
+            $hidden['showMoney'],
+            DayController::moneyShown($noNorm, null, []),
+            'спрятанные на чтении деньги спрятаны и на записи'
+        );
+        $runner->assertSame(
+            $paidNoNorm['showMoney'],
+            DayController::moneyShown($noNorm, $day(null), $paid),
+            'показанные на чтении деньги показаны и на записи'
+        );
     }
 
     /**
@@ -662,6 +702,56 @@ final class DayEditChecks
         $runner->assertTrue(
             str_contains($bare, '<input name="_csrf" type="hidden" value="' . self::CSRF . '">'),
             'защитная отметка остаётся'
+        );
+
+        // Разметка и разбор — одна пара (решение 109): набор полей строки берётся из самой разметки
+        // и им же проверяется запись. Форма без денег полей оплаты не печатает, и такой запрос обязан
+        // сохраняться: иначе день у группы без нормы не сохранить вовсе — на этом и встал заказчик
+        // живьём сразу после выкладки шага 2.
+        $found = [];
+        preg_match_all('/name="(r0_[^"]+)"/', $bare, $found);
+        /** @var list<string> $names */
+        $names = array_values(array_unique($found[1] ?? []));
+        $runner->assertSame(5, count($names), 'в форме без денег у строки пять полей');
+        $runner->assertSame(false, in_array('r0_Оплата', $names, true), 'оплаты среди них нет');
+
+        // Значения берутся из той же разметки: скрытые поля — как есть, списки — выбранным словом.
+        $value = static function (string $name) use ($bare): string {
+            $match = [];
+            if (preg_match('/<(?:input|textarea) name="' . $name . '"[^>]*value="([^"]*)"/', $bare, $match) === 1) {
+                return $match[1] ?? '';
+            }
+            if (preg_match('/<select name="' . $name . '"[^>]*>.*?<option value="([^"]*)" selected/s', $bare, $match) === 1) {
+                return $match[1] ?? '';
+            }
+
+            return '';
+        };
+
+        $post = ['norm' => '', 'comment' => ''];
+        foreach ($names as $name) {
+            $post[$name] = $value($name);
+        }
+        $runner->assertSame('Иванов', $post['r0_Фамилия'], 'фамилия взята из разметки');
+        $runner->assertSame('22', $post['r0_Часы'], 'часы взяты из разметки выбранным словом');
+        $runner->assertSame('25', $post['r0_Минуты'], 'минуты взяты из разметки выбранным словом');
+
+        // Музыкант и слова статусов — те же, что на разметке: Иванов Иван, «ОК» и «В отпуске».
+        $people = [['Фамилия' => 'Иванов', 'Имя' => 'Иван', 'Статус' => 'ОК', 'Учёт' => 1]];
+        $words = ['ОК', 'В отпуске'];
+
+        // Запрос из разметки разбирается без находок: разметка и разбор сходятся.
+        $draft = DaySave::read($post, $words, $people, 300, self::MINUTE_STEP, self::MONEY_LIMIT, false);
+        $runner->assertSame([], $draft->errors(), 'запрос из формы без оплаты сохраняется без находок');
+        $runner->assertSame(false, $draft->paid(), 'оплаты в нём нет');
+        $runner->assertNull($draft->norm(), 'и нормы такому дню не пишется');
+
+        // Тот же запрос, но с колонкой оплаты на форме, — находка о пропавшем поле: разница только
+        // в признаке, и признак-то и делает форму сохранимой.
+        $draft = DaySave::read($post, $words, $people, 300, self::MINUTE_STEP, self::MONEY_LIMIT, true);
+        $runner->assertTrue(
+            in_array('Строка формы r0: не хватает полей — Оплата.', $draft->errors(), true),
+            'с колонкой оплаты тот же запрос — находка о пропавшем поле'
         );
     }
 
