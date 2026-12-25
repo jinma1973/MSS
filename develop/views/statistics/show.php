@@ -2,16 +2,27 @@
 /**
  * Экран статистики: §7.
  *
- * Таблица баллов за период: дни месяца / месяцы года / годы учётного периода. Столбцы разбиты
- * на блоки по числу колонок из настройки (statistics.columns_per_table). Между блоками —
- * разделительная строка, внутри каждого блока — своя шапка и строки музыкантов.
- * Сводная таблица частичных итогов — когда блоков больше одного.
+ * Одна таблица на весь экран: подтаблицы блоков столбцов и сводная подтаблица частичных итогов
+ * идут одна за другой внутри одной <table class="musicians">, а между всеми ними — разделительная
+ * строка <tr class="white">. Отдельной таблицы у сводной нет, и <thead> тоже нет: шапка каждой
+ * подтаблицы — своя строка <tr class="head">, как у блока столбцов (решение 124).
+ *
+ * Столбцы разбиты на блоки по числу колонок из настройки (statistics.columns_per_table).
+ * Правый столбец подтаблицы блока — «частичный итог», то есть сумма собственных столбцов блока;
+ * у единственной подтаблицы он называется «итого» — это и есть итог по строке. В сводной столбцами
+ * стали блоки, справа — «итого»; перед ним столько пустых клеток, сколько сводной не хватает
+ * до ширины самого широкого блока, чтобы все правые столбцы встали один под другим.
+ *
+ * «Фамилия» и «Имя» — две клетки в каждой подтаблице. Исключение — первая клетка шапки первой
+ * подтаблицы: это угол со стрелками, растянутый на оба имени, слов «Фамилия Имя» там нет
+ * (как в v2 и в примере заказчика).
+ *
+ * Столбца «корректировка» на экране нет: он снят до этапа корректировок (§8, решение 124).
  *
  * Разметка воспроизводит v2 (classStatisticsTable.php, show_statistics.php):
- *   - <tr class="head"> в каждом блоке со стрелками навигации в первом;
- *   - разделитель <tr class="white"> между блоками;
+ *   - <tr class="head"> в каждой подтаблице со стрелками навигации в первой;
+ *   - разделитель <tr class="white"> между подтаблицами;
  *   - cells: points (с цветом) и points_ill (фиолетовая пометка без цвета);
- *   - сводная таблица с <thead> и без <tbody>;
  *   - заголовок в <span class="h">.
  *
  * @var array{Инструмент: string, Instrument: string, Ирм: string, НормаОплаты: float|null} $group
@@ -19,7 +30,6 @@
  * @var int $level
  * @var string $title
  * @var bool $empty
- * @var bool $showCorrection
  * @var array{before: string, middle: string, prev: string, next: string, arrows: bool} $corner
  * @var list<array{columns: list<array{label: string, href: string}>, padding: int,
  *                 sumLabel: string}> $columns
@@ -27,12 +37,11 @@
  * @var list<array{Фамилия: string, Имя: string, total: string, totalColor: string,
  *          totalWorking: int,
  *          blocks: list<array{cells: list<array{text: string, purple: bool, color: string}>,
- *                             blockTotal: string, blockColor: string,
- *                             partialTotal: string, partialColor: string,
- *                             correction: string|null, correctionColor: string}>}> $rows
- * @var array{columns: list<string>, rows: list<array{Фамилия: string, Имя: string,
- *              cells: list<array{text: string, color: string}>,
- *              total: string, totalColor: string}>}|null $summary
+ *                             blockTotal: string, blockColor: string}>}> $rows
+ * @var array{padding: int, columns: list<string>,
+ *            rows: list<array{Фамилия: string, Имя: string,
+ *                             cells: list<array{text: string, color: string}>,
+ *                             total: string, totalColor: string}>}|null $summary
  * @var array{href: string, text: string}|null $higherLink
  */
 ?>
@@ -48,7 +57,7 @@
 <?php if ($ci > 0): ?>
 <tr class="white"><td colspan="<?= (int) $separatorWidth ?>">&nbsp;</td></tr>
 <?php endif; ?>
-<tr class="head"><?php if ($ci === 0): ?><td colspan="2" class="navigation"><?php if ($corner['before'] !== ''): ?><?= e($corner['before']) ?>&nbsp;<?php endif; ?><?php if ($corner['arrows']): ?><a href="<?= e($corner['prev']) ?>">&lt;&lt;</a>&nbsp;<?php endif; ?><?= e($corner['middle']) ?><?php if ($corner['arrows']): ?>&nbsp;<a href="<?= e($corner['next']) ?>">&gt;&gt;</a><?php endif; ?></td><?php else: ?><td colspan="2">Фамилия&nbsp;Имя</td><?php endif; ?>
+<tr class="head"><?php if ($ci === 0): ?><td colspan="2" class="navigation"><?php if ($corner['before'] !== ''): ?><?= e($corner['before']) ?>&nbsp;<?php endif; ?><?php if ($corner['arrows']): ?><a href="<?= e($corner['prev']) ?>">&lt;&lt;</a>&nbsp;<?php endif; ?><?= e($corner['middle']) ?><?php if ($corner['arrows']): ?>&nbsp;<a href="<?= e($corner['next']) ?>">&gt;&gt;</a><?php endif; ?></td><?php else: ?><td>Фамилия</td><td>Имя</td><?php endif; ?>
 <?php foreach ($block['columns'] as $col): ?>
 <td><a href="<?= e($col['href']) ?>"><?= e($col['label']) ?></a></td>
 <?php endforeach; ?>
@@ -56,9 +65,6 @@
 <td></td>
 <?php endfor; ?>
 <td><?= e($block['sumLabel']) ?></td>
-<?php if ($showCorrection): ?>
-<td>корректировка</td>
-<?php endif; ?>
 </tr>
 <?php foreach ($rows as $row): ?>
 <?php $b = $row['blocks'][$ci]; ?>
@@ -80,30 +86,22 @@
 <?php else: ?>
 <td class="points" style="background-color: #<?= e($b['blockColor']) ?>"><?= e($b['blockTotal']) ?></td>
 <?php endif; ?>
-<?php if ($showCorrection): ?>
-<?php if ($b['correction'] !== null): ?>
-<td class="points"><?= e($b['correction']) ?></td>
-<?php else: ?>
-<td class="points"></td>
-<?php endif; ?>
-<?php endif; ?>
 </tr>
 <?php endforeach; ?>
 <?php endforeach; ?>
-</table>
-
 <?php if ($summary !== null): ?>
-<table class="musicians">
-<thead>
-<tr>
+<tr class="white"><td colspan="<?= (int) $separatorWidth ?>">&nbsp;</td></tr>
+<tr class="head">
 <td>Фамилия</td>
 <td>Имя</td>
 <?php foreach ($summary['columns'] as $range): ?>
 <td><?= e($range) ?></td>
 <?php endforeach; ?>
-<td>частичный итог</td>
+<?php for ($p = 0; $p < (int) $summary['padding']; $p++): ?>
+<td></td>
+<?php endfor; ?>
+<td>итого</td>
 </tr>
-</thead>
 <?php foreach ($summary['rows'] as $srow): ?>
 <tr>
 <td><?= e($srow['Фамилия']) ?></td>
@@ -111,11 +109,14 @@
 <?php foreach ($srow['cells'] as $cell): ?>
 <td class="points" style="background-color: #<?= e($cell['color']) ?>"><?= e($cell['text']) ?></td>
 <?php endforeach; ?>
+<?php for ($p = 0; $p < (int) $summary['padding']; $p++): ?>
+<td></td>
+<?php endfor; ?>
 <td class="points" style="background-color: #<?= e($srow['totalColor']) ?>"><?= e($srow['total']) ?></td>
 </tr>
 <?php endforeach; ?>
-</table>
 <?php endif; ?>
+</table>
 <?php endif; ?>
 
 <?php if ($higherLink !== null): ?>

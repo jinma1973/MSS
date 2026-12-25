@@ -39,12 +39,16 @@ use InvalidArgumentException;
  *     (PointsFormula), а не берутся из «Занятость.Баллы», как в v2 (§7, divergence 16).
  *
  * Разметка собирается здесь, а не в шаблоне, только там, где её нельзя собрать иначе: шапка
- * каждого блока строки, нарастающий итог и сводная таблица зависят от границ блоков, а границы
+ * каждого блока строки, частичные итоги и сводная подтаблица зависят от границ блоков, а границы
  * считает StatsBlocks. Всё, что можно посчитать один раз на экран, считается здесь; шаблон
  * печатает готовое (house style, ср. SumController::screenData).
  *
  * Чего здесь нет намеренно:
  *
+ *   - столбца «корректировка». Он снят с экрана до этапа корректировок (решение 124): у групп
+ *     его пока не у кого показать, а столбец, которого никто не заполнял, — только место
+ *     в таблице. Матрица его по-прежнему считает, и когда корректировки дойдут (§8),
+ *     столбец вернётся вместе с ними;
  *   - режима сравнения. В v2 он включался только для смотрящего своей же группы (`?compare`),
  *     а в v3 входа в систему ещё нет — сравнивать некого и не с кем (§7, §12); параметр
  *     из адреса не читается. По той же причине обычный режим не убирает из таблицы строку
@@ -164,10 +168,6 @@ final class StatsController
         // выбирался по уровню периода (classStatisticsTable.php, `$period->get_period_level()`).
         $limit = (float) ($level === StatsRepository::LEVEL_DAYS ? $daysLimit : $monthsYearsLimit);
 
-        // Столбец «корректировка» — только на третьем уровне и только у группы, у которой есть
-        // дни корректировок (v2: `$this->period_level == Period::LEVEL_YEARS && $correction_days > 0`).
-        $showCorrection = $level === StatsRepository::LEVEL_YEARS && (int) $matrix['correctionDays'] > 0;
-
         $blocks = StatsBlocks::split($matrix['periods'], $columnsPerTable);
 
         // Месяц, в котором группа не работала ни дня, оставляет таблицу без столбцов. Без этой
@@ -177,7 +177,7 @@ final class StatsController
         // «пустой месяц — не «нет данных», а таблица без столбцов» (§7): таблица должна сказать,
         // что в этом месяце не работал никто, а не молчать.
         if ($blocks === []) {
-            $blocks = [['columns' => [], 'range' => '', 'partial' => false, 'padding' => 0]];
+            $blocks = [['columns' => [], 'range' => '', 'padding' => 0]];
         }
 
         // Ширина самой широкой таблицы: по ней считаются и пустое место в узком блоке, и ширина
@@ -188,8 +188,8 @@ final class StatsController
             $width = max($width, count($block['columns']));
         }
 
-        // Числа строк считаются один раз: и таблица, и сводная таблица берут готовое.
-        $rows = self::rows($matrix['rows'], $blocks, $showCorrection, $limit, $precision);
+        // Числа строк считаются один раз: и подтаблицы блоков, и сводная берут готовое.
+        $rows = self::rows($matrix['rows'], $blocks, $limit, $precision);
 
         // «Нет данных» — когда группа не работала ни в одном дне учётного периода вовсе: тогда
         // у неё и столбцов не бывает. Месяц, в котором группа не работала, — не «нет данных»:
@@ -204,31 +204,39 @@ final class StatsController
             'level' => $level,
             'title' => self::title($group, $date, $level),
             'empty' => $empty,
-            'showCorrection' => $showCorrection,
             'corner' => self::corner($latin, $date, $level),
             'columns' => self::columns($blocks, $latin, $level),
-            'separatorWidth' => $width + ($showCorrection ? 4 : 3),
+            'separatorWidth' => $width + 3,
             'rows' => $rows,
-            'summary' => count($blocks) > 1 ? self::summary($rows, $blocks) : null,
+            // Сводная — только когда подтаблиц больше одной (решение 124): у одного блока её
+            // столбцы повторили бы его шапку, а «итого» уже стоит справа от него самого.
+            'summary' => count($blocks) > 1 ? self::summary($rows, $blocks, $width) : null,
             'higherLink' => self::higherLink($group, $date, $level),
         ];
     }
 
     /**
-     * Шапка таблицы: столбцы каждого блока со ссылками и словами о конце блока.
+     * Шапка подтаблицы: столбцы одного блока со ссылками и слово над правым столбцом.
      *
      * Ссылка со столбца ведёт на уровень ниже — с дня на экран дня, с месяца и года на статистику
      * по нему (v2: `$new_level = $period_level - 1`, а на дне — show_day.php). Ссылка всегда есть:
      * период, в который группа не работала, открывается пустой таблицей, а не отказом.
      *
+     * Слово над правым столбцом зависит не от блока, а от числа подтаблиц (решение 124):
+     * у единственного блока это «итого» — он и есть итог по строке, у нескольких все блоки
+     * называются «частичный итог», а «итого» стоит в сводной подтаблице. Поэтому слово выбирается
+     * здесь, где видны все блоки, а не в StatsBlocks, который видит только столбцы периода.
+     *
      * @param list<array{columns: list<array{key: string, start: string, end: string, label: string}>,
-     *                   range: string, partial: bool, padding: int}> $blocks
+     *                   range: string, padding: int}> $blocks
      *
      * @return list<array{columns: list<array{label: string, href: string}>, padding: int,
      *                    sumLabel: string}>
      */
     private static function columns(array $blocks, string $latin, int $level): array
     {
+        $sumLabel = count($blocks) > 1 ? 'частичный итог' : 'итого';
+
         $out = [];
 
         foreach ($blocks as $block) {
@@ -246,9 +254,7 @@ final class StatsController
             $out[] = [
                 'columns' => $columns,
                 'padding' => (int) $block['padding'],
-                // В v2 слово выбиралось по признаку «таблиц больше одной»; здесь тот же смысл
-                // у признака «блок не последний».
-                'sumLabel' => $block['partial'] ? 'частичный итог' : 'итого',
+                'sumLabel' => $sumLabel,
             ];
         }
 
@@ -258,27 +264,25 @@ final class StatsController
     /**
      * Строки таблицы: музыкант, его клетки по блокам и итоги.
      *
-     * «Частичный итог» — нарастающая сумма: первый блок складывает свои столбцы, второй — свои
-     * и предыдущие, последний блок показывает итог по всей строке (v2: `$points_sum` не сбрасывался
-     * между таблицами). Корректировка в итог не входит: итог — это сумма баллов по столбцам,
-     * а корректировка стоит рядом с ним отдельным столбцом (§7, расхождение с v2).
+     * Итог блока — сумма его собственных столбцов, а не нарастающая сумма: нарастающих сумм
+     * на экране больше нет, их место заняли частичные итоги в сводной подтаблице (решение 124).
+     * Итог по строке — сумма всех её клеток; он складывается тем же сложением, что и частичные
+     * итоги, чтобы две суммы одного и того же не могли разойтись.
      *
      * @param list<array{Фамилия: string, Имя: string, Баллы: array<string, float>,
      *                   РабочихСтрок: array<string, int>, Корректировка: float}> $matrixRows
      * @param list<array{columns: list<array{key: string, start: string, end: string, label: string}>,
-     *                   range: string, partial: bool, padding: int}> $blocks
+     *                   range: string, padding: int}> $blocks
      * @param int $precision сколько знаков после запятой показывать у баллов (§16)
      *
      * @return list<array{Фамилия: string, Имя: string, total: string, totalColor: string,
+     *                    totalWorking: int,
      *                    blocks: list<array{cells: list<array{text: string, purple: bool, color: string}>,
-     *                                       blockTotal: string, blockColor: string,
-     *                                       partialTotal: string, partialColor: string,
-     *                                       correction: string|null, correctionColor: string}>}>
+     *                                       blockTotal: string, blockColor: string}>}>
      */
     private static function rows(
         array $matrixRows,
         array $blocks,
-        bool $showCorrection,
         float $limit,
         int $precision
     ): array
@@ -286,7 +290,7 @@ final class StatsController
         $rows = [];
 
         foreach ($matrixRows as $row) {
-            $running = 0.0;
+            $total = 0.0;
             $outBlocks = [];
 
             foreach ($blocks as $block) {
@@ -302,7 +306,7 @@ final class StatsController
                         $limit
                     );
 
-                    $running += $points;
+                    $total += $points;
                     $blockTotal += $points;
                     $cells[] = [
                         'text' => Format::points($points, $precision),
@@ -315,14 +319,6 @@ final class StatsController
                     'cells' => $cells,
                     'blockTotal' => Format::points($blockTotal, $precision),
                     'blockColor' => PointsColor::of($blockTotal, $limit),
-                    'partialTotal' => Format::points($running, $precision),
-                    'partialColor' => PointsColor::of($running, $limit),
-                    'correction' => $showCorrection
-                        ? Format::points((float) $row['Корректировка'], $precision)
-                        : null,
-                    'correctionColor' => $showCorrection
-                        ? PointsColor::of((float) $row['Корректировка'], $limit)
-                        : '',
                 ];
             }
 
@@ -333,10 +329,8 @@ final class StatsController
             $rows[] = [
                 'Фамилия' => (string) $row['Фамилия'],
                 'Имя' => (string) $row['Имя'],
-                // Итог по всей строке — это нарастающая сумма к концу последнего блока; отдельно
-                // её не считаем, чтобы две суммы одного и того же не могли разойтись.
-                'total' => Format::points($running, $precision),
-                'totalColor' => PointsColor::of($running, $limit),
+                'total' => Format::points($total, $precision),
+                'totalColor' => PointsColor::of($total, $limit),
                 'totalWorking' => $totalWorking,
                 'blocks' => $outBlocks,
             ];
@@ -346,22 +340,30 @@ final class StatsController
     }
 
     /**
-     * Сводная таблица «частичных итогов»: по столбцу на блок и «итого».
+     * Сводная подтаблица: по столбцу на блок и «итого».
      *
-     * Показывается, только когда блоков больше одного, — иначе она повторяла бы таблицу целиком
-     * (в v2 то же условие: `$few_tables`). В клетке блока — нарастающая сумма (как в v2):
-     * подпись столбца — диапазон, число под ней — итог от начала строки до конца блока включительно.
+     * Показывается, только когда блоков больше одного (решение 124). В клетке блока — частичный
+     * итог, то есть сумма его собственных столбцов: то же число, что стоит в правом столбце самой
+     * подтаблицы этого блока. Нарастающих сумм нет: «итого» в сводной складывается из частичных
+     * итогов так же прямо, как они сами — из баллов (в v2 в клетке стояла нарастающая сумма,
+     * и по сводной нельзя было понять, сколько человек набрал в самом блоке).
+     *
+     * Пустое место перед «итого» — не украшение: сводная уже самого широкого блока на столько
+     * столбцов, сколько блоков ей не хватает до его ширины, и без этого её правый столбец
+     * не встал бы под правыми столбцами подтаблиц.
      *
      * @param list<array{Фамилия: string, Имя: string, total: string, totalColor: string,
-     *                   blocks: list<array{partialTotal: string, partialColor: string}>}> $rows
+     *                   blocks: list<array{blockTotal: string, blockColor: string}>}> $rows
      * @param list<array{columns: list<array{key: string, start: string, end: string, label: string}>,
-     *                   range: string, partial: bool, padding: int}> $blocks
+     *                   range: string, padding: int}> $blocks
+     * @param int $width ширина самого широкого блока — по ней считается пустое место
      *
-     * @return array{columns: list<string>, rows: list<array{Фамилия: string, Имя: string,
-     *                cells: list<array{text: string, color: string}>,
-     *                total: string, totalColor: string}>}
+     * @return array{padding: int, columns: list<string>,
+     *               rows: list<array{Фамилия: string, Имя: string,
+     *                                cells: list<array{text: string, color: string}>,
+     *                                total: string, totalColor: string}>}
      */
-    private static function summary(array $rows, array $blocks): array
+    private static function summary(array $rows, array $blocks, int $width): array
     {
         $columns = [];
 
@@ -375,7 +377,7 @@ final class StatsController
             $cells = [];
 
             foreach ($row['blocks'] as $block) {
-                $cells[] = ['text' => $block['partialTotal'], 'color' => $block['partialColor']];
+                $cells[] = ['text' => $block['blockTotal'], 'color' => $block['blockColor']];
             }
 
             $out[] = [
@@ -387,7 +389,11 @@ final class StatsController
             ];
         }
 
-        return ['columns' => $columns, 'rows' => $out];
+        return [
+            'padding' => $width - count($blocks),
+            'columns' => $columns,
+            'rows' => $out,
+        ];
     }
 
     /**

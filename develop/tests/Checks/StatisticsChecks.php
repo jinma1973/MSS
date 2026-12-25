@@ -30,9 +30,9 @@ use Throwable;
  *     даёт таблицу без столбцов, а не «Нет данных». Группу проверка выбирает по данным, а не по
  *     имени (решение 32).
  *
- * Случаи выбраны по записке, а не по коду: пустая группа, месяц без работы, группа с днями
- * корректировок и без них, оба предела цветовой шкалы (шесть у дней, шестнадцать у месяцев
- * и годов), обе границы уровня (1 и 3), фиолетовая пометка клетки.
+ * Случаи выбраны по записке, а не по коду: пустая группа, месяц без работы, один блок столбцов
+ * и несколько, сводная подтаблица частичных итогов, оба предела цветовой шкалы (шесть у дней,
+ * шестнадцать у месяцев и годов), обе границы уровня (1 и 3), фиолетовая пометка клетки.
  *
  * Расхождение с v2, которое здесь закреплено: подпись дня — число без ведущего нуля («5»), а
  * в v2 `classPeriodDay` отдавала `format('d')`, то есть «05». Записано расхождением при сверке
@@ -138,7 +138,6 @@ final class StatisticsChecks
         $ten = StatsBlocks::split(self::days(10), self::COLUMNS);
         $runner->assertSame([5, 5], self::widthsOf($ten), 'десять столбцов при пределе пять — два блока по пять');
         $runner->assertSame([0, 0], self::paddingsOf($ten), 'ровные блоки пустым местом не добиваются');
-        $runner->assertSame(['частичный итог', 'итого'], self::sumLabelsOf($ten), '«итого» — только у последнего блока');
         $runner->assertSame(['1—5', '6—10'], self::rangesOf($ten), 'подпись блока — его первый и последний столбцы');
 
         $twenty = StatsBlocks::split(self::days(20), 8);
@@ -156,7 +155,6 @@ final class StatisticsChecks
 
         $one = StatsBlocks::split(self::days(1), self::COLUMNS);
         $runner->assertSame([1], self::widthsOf($one), 'один столбец — один блок');
-        $runner->assertSame(['итого'], self::sumLabelsOf($one), 'у единственного блока «итого», а не «частичный итог»');
 
         $runner->assertSame([], StatsBlocks::split([], self::COLUMNS), 'без столбцов блоков нет: пустой набор достраивает экран');
 
@@ -182,6 +180,29 @@ final class StatisticsChecks
             8,
             self::separatorWidth($data),
             'разделитель шире блока на два имени и итог: пустая строка на всю таблицу'
+        );
+
+        // Слова над правым столбцом выбираются по числу подтаблиц, а не по номеру блока
+        // (решение 124): у нескольких блоков все они «частичный итог», а «итого» стоит
+        // в сводной подтаблице.
+        $runner->assertSame(
+            ['частичный итог', 'частичный итог'],
+            self::sumLabelsOf($data),
+            'у двух блоков оба правых столбца — «частичный итог»: итог по строке стоит в сводной'
+        );
+
+        $oneDay = self::days(1);
+        $single = self::screen(self::matrix(StatsRepository::LEVEL_DAYS, $oneDay, self::people($oneDay)), self::DAY);
+
+        $runner->assertSame(
+            ['итого'],
+            self::sumLabelsOf($single),
+            'у единственного блока «итого»: он и есть итог по строке'
+        );
+        $runner->assertSame(
+            null,
+            self::summaryOf($single),
+            'из одного блока сводной подтаблицы нет: её столбцы повторили бы его шапку'
         );
     }
 
@@ -219,7 +240,7 @@ final class StatisticsChecks
         $runner->assertSame(
             false,
             StatsCell::purple(0, true),
-            'правило пометки спрашивается и про столбец корректировки, где рабочих строк нет вовсе'
+            'в режиме сравнения пометки нет и тогда, когда рабочих строк нет вовсе: спрашивается то же правило'
         );
 
         // Цвет — по числу баллов и пределу шкалы: шесть у дней, шестнадцать у месяцев и годов.
@@ -264,10 +285,11 @@ final class StatisticsChecks
     // ─── Числа в таблице: клетки, частичные итоги, цвета ─────────────────────────────────────
 
     /**
-     * «Частичный итог» — не итог блока, а нарастающая сумма: первый блок складывает свои столбцы,
-     * второй добавляет к ним предыдущие, у последнего блока выходит итог по всей строке
-     * (решение 37). Цвет итога считается по той же нарастающей сумме, поэтому по таблице видно,
-     * как растёт заработок слева направо.
+     * Правый столбец подтаблицы блока — частичный итог, то есть сумма собственных столбцов блока;
+     * в сводной подтаблице те же числа стоят по столбцам блоков, а справа — итог по строке.
+     * Нарастающих сумм на экране нет (решение 124): по сводной должно быть видно, сколько человек
+     * набрал в самом блоке, а не сколько он набрал к его концу. Цвет и у частичного итога, и у итога
+     * считается той же шкалой, что у клеток, — по тому числу, которое напечатано.
      */
     private static function tableNumbers(CheckRunner $runner): void
     {
@@ -279,6 +301,11 @@ final class StatisticsChecks
 
         $runner->assertSame(3, count($rows), 'строка на каждого музыканта, никто не потерян');
         $runner->assertSame(['1—5', '6—10'], (self::summaryOf($data) ?? [])['columns'] ?? null, 'из двух блоков сводная таблица есть: два диапазона по блокам');
+        $runner->assertSame(
+            3,
+            (self::summaryOf($data) ?? [])['padding'] ?? null,
+            'в сводной два столбца из пяти столбцов блока: три клетки перед «итого» пустые'
+        );
 
         // Клетки: число баллов с тремя знаками и запятой, пометка — по числу рабочих строк.
         $problems = [];
@@ -325,26 +352,25 @@ final class StatisticsChecks
             'фиолетовых клеток ровно столько, сколько периодов человек не работал'
         );
 
-        // Итоги: нарастающая сумма по блокам, цвет — по той же сумме.
+        // Частичные итоги блоков: каждый — сумма собственных столбцов блока, и цвет — по ней же.
+        // Границы берутся у ответа экрана, а не считаются по COLUMNS: блок бывает и уже предела.
+        $bounds = self::blockBounds($data);
         $problems = [];
 
         foreach ($rows as $person => $row) {
-            $block = 0;
+            foreach ($row['blocks'] as $block => $shown) {
+                [$from, $to] = $bounds[$block] ?? [0, -1];
+                $partial = self::sampleSum($person, $from, $to);
 
-            foreach ($row['blocks'] as $shown) {
-                $partial = self::sampleSum($person, 0, ($block + 1) * self::COLUMNS - 1);
-
-                if ($shown['partialTotal'] !== self::pointsText($partial)) {
+                if ($shown['blockTotal'] !== self::pointsText($partial)) {
                     $problems[] = $row['Фамилия'] . ': частичный итог блока ' . ($block + 1) . ' — «'
-                        . $shown['partialTotal'] . '», а нарастающим счётом — «' . self::pointsText($partial) . '»';
+                        . $shown['blockTotal'] . '», а по его столбцам — «' . self::pointsText($partial) . '»';
                 }
 
-                if ($shown['partialColor'] !== self::colour($partial, self::LIMIT_DAYS)) {
+                if ($shown['blockColor'] !== self::colour($partial, self::LIMIT_DAYS)) {
                     $problems[] = $row['Фамилия'] . ': цвет частичного итога блока ' . ($block + 1) . ' — #'
-                        . $shown['partialColor'] . ' вместо #' . self::colour($partial, self::LIMIT_DAYS);
+                        . $shown['blockColor'] . ' вместо #' . self::colour($partial, self::LIMIT_DAYS);
                 }
-
-                $block++;
             }
 
             $total = self::sampleSum($person, 0, count($days) - 1);
@@ -358,84 +384,112 @@ final class StatisticsChecks
                 $problems[] = $row['Фамилия'] . ': цвет итога строки — #' . $row['totalColor']
                     . ' вместо #' . self::colour($total, self::LIMIT_DAYS);
             }
-
-            if ($row['blocks'][count($row['blocks']) - 1]['partialTotal'] !== $row['total']) {
-                $problems[] = $row['Фамилия'] . ': последний частичный итог не совпал с итогом строки';
-            }
         }
 
-        $runner->assertSame([], self::first($problems), 'частичные итоги нарастают, последний — итог по всей строке');
+        $runner->assertSame([], self::first($problems), 'частичные итоги — суммы своих столбцов, итог строки — сумма всех');
 
-        // Корректировка: только третий уровень и только у группы с днями корректировок.
+        // Корректировка: столбца нет ни на одном уровне и ни при каких днях корректировок (решение 124).
         $years = self::years(2);
-        $first = self::screen(self::matrix(StatsRepository::LEVEL_DAYS, $days, self::people($days)), self::DAY);
-        $runner->assertSame(
-            null,
-            self::rowsOf($first)[0]['blocks'][0]['correction'],
-            'на первом уровне столбца корректировки нет: корректируют за весь учётный период'
+        $withCorrections = self::screen(
+            self::matrix(StatsRepository::LEVEL_YEARS, $years, self::people($years, 7.0), 2),
+            self::DAY
         );
 
-        $last = self::screen(self::matrix(StatsRepository::LEVEL_YEARS, $years, self::people($years, 7.0), 2), self::DAY);
-        $runner->assertSame('+7,000', self::rowsOf($last)[0]['blocks'][0]['correction'], 'корректировка печатается рядом с итогом');
+        $runner->assertTrue(
+            !array_key_exists('showCorrection', $withCorrections),
+            'дни корректировок в матрице есть, а столбца корректировки на экране нет'
+        );
+        $runner->assertTrue(
+            !array_key_exists('correction', self::rowsOf($withCorrections)[0]['blocks'][0]),
+            'и в клетках строки его нет: корректировки вернутся вместе со своим этапом (§8)'
+        );
         $runner->assertSame(
             self::pointsText(self::sampleSum(0, 0, 1)),
-            self::rowsOf($last)[0]['total'],
-            'корректировка в итог не входит: итог — это столбцы, и только они'
+            self::rowsOf($withCorrections)[0]['total'],
+            'итог — это баллы столбцов, и только они: корректировка в него не входит'
         );
 
-        $withoutCorrection = self::screen(self::matrix(StatsRepository::LEVEL_YEARS, $years, self::people($years, 7.0), 0), self::DAY);
-        $runner->assertSame(
-            null,
-            self::rowsOf($withoutCorrection)[0]['blocks'][0]['correction'],
-            'без дней корректировок столбца нет, хотя баллы корректировки в матрице есть'
-        );
-
-        // Сводная таблица: у трёх и более блоков она показывает частичные итоги без столбцов.
+        // Сводная подтаблица: у двух и более блоков столбцами становятся сами блоки, справа — «итого».
         $month = self::days(16);
         $many = self::screen(self::matrix(StatsRepository::LEVEL_DAYS, $month, self::people($month)), self::DAY);
         $summary = self::summaryOf($many);
 
         $runner->assertSame(4, count(self::headersOf($many)), 'шестнадцать столбцов при пределе пять — четыре блока');
         $runner->assertSame(
-            ['частичный итог', 'частичный итог', 'частичный итог', 'итого'],
+            ['частичный итог', 'частичный итог', 'частичный итог', 'частичный итог'],
             self::sumLabelsOf($many),
-            'слова в шапке идут по блокам, «итого» — последнее'
+            'у нескольких блоков все правые столбцы — «частичный итог»: «итого» стоит в сводной'
         );
         $runner->assertSame(3, count($summary['rows'] ?? []), 'в сводной таблице строка на каждого музыканта');
+        $runner->assertSame(
+            ['1—4', '5—8', '9—12', '13—16'],
+            $summary['columns'] ?? null,
+            'столбцы сводной подписаны диапазонами блоков'
+        );
+        $runner->assertSame(
+            0,
+            $summary['padding'] ?? null,
+            'здесь сводная по ширине равна блоку: четыре блока — четыре столбца, добивать нечем'
+        );
+        $runner->assertSame(
+            self::rowsOf($many)[0]['blocks'][2]['blockTotal'],
+            $summary['rows'][0]['cells'][2]['text'] ?? null,
+            'частичный итог блока — то же число, что в правом столбце самой подтаблицы этого блока'
+        );
 
         $problems = [];
-
-        // Нарастающие суммы считаются по РЕАЛЬНЫМ границам блоков, а не по COLUMNS:
-        // при 16 столбцах и пределе 5 блоков будет 4 по 4, а не 5.
-        $blockEnds = [];
-        $count = 0;
-
-        foreach ($many['columns'] as $blk) {
-            $count += count($blk['columns']);
-            $blockEnds[] = $count - 1;
-        }
+        $bounds = self::blockBounds($many);
 
         foreach ($summary['rows'] ?? [] as $person => $row) {
-            if ($row['total'] !== self::pointsText(self::sampleSum($person, 0, count($month) - 1))) {
-                $problems[] = $row['Фамилия'] . ': итог в сводной таблице — «' . $row['total'] . '»';
+            $total = self::sampleSum($person, 0, count($month) - 1);
+
+            if ($row['total'] !== self::pointsText($total)) {
+                $problems[] = $row['Фамилия'] . ': итог в сводной таблице — «' . $row['total'] . '», а по столбцам — «'
+                    . self::pointsText($total) . '»';
+            }
+
+            if ($row['totalColor'] !== self::colour($total, self::LIMIT_DAYS)) {
+                $problems[] = $row['Фамилия'] . ': цвет итога в сводной таблице — #' . $row['totalColor']
+                    . ' вместо #' . self::colour($total, self::LIMIT_DAYS);
             }
 
             foreach ($row['cells'] as $block => $shown) {
-                $partial = self::sampleSum($person, 0, $blockEnds[$block]);
+                [$from, $to] = $bounds[$block] ?? [0, -1];
+                $partial = self::sampleSum($person, $from, $to);
 
                 if ($shown['text'] !== self::pointsText($partial)) {
                     $problems[] = $row['Фамилия'] . ': частичный итог ' . ($block + 1) . ' в сводной таблице — «'
-                        . $shown['text'] . '», а нарастающим счётом — «' . self::pointsText($partial) . '»';
+                        . $shown['text'] . '», а по столбцам блока — «' . self::pointsText($partial) . '»';
                 }
 
                 if ($shown['color'] !== self::colour($partial, self::LIMIT_DAYS)) {
                     $problems[] = $row['Фамилия'] . ': цвет частичного итога ' . ($block + 1) . ' в сводной таблице — #'
-                        . $shown['color'];
+                        . $shown['color'] . ' вместо #' . self::colour($partial, self::LIMIT_DAYS);
                 }
             }
         }
 
-        $runner->assertSame([], self::first($problems), 'сводная таблица повторяет частичные итоги и итог строки');
+        $runner->assertSame([], self::first($problems), 'в сводной — частичные итоги своих блоков и итог строки');
+
+        // Узкий последний блок: сводная добивается пустым местом до ширины самого широкого блока,
+        // иначе её правый столбец не встал бы под правыми столбцами подтаблиц.
+        $wide = self::screen(
+            self::matrix(StatsRepository::LEVEL_DAYS, self::days(20), self::people(self::days(20))),
+            self::DAY,
+            8
+        );
+
+        $runner->assertSame([7, 7, 6], self::widthsOf($wide['columns']), 'двадцать столбцов при пределе восемь — 7, 7 и 6');
+        $runner->assertSame(
+            4,
+            (self::summaryOf($wide) ?? [])['padding'] ?? null,
+            'сводная из трёх столбцов добивается четырьмя пустыми клетками до семи столбцов блока'
+        );
+        $runner->assertSame(
+            10,
+            self::separatorWidth($wide),
+            'ширина таблицы одна на все подтаблицы: семь столбцов блока и три клетки по краям'
+        );
     }
 
     // ─── Уровни показа ───────────────────────────────────────────────────────────────────────
@@ -557,8 +611,8 @@ final class StatisticsChecks
 
     /**
      * Разметку печатает настоящий шаблон, и проверяется она как текст: шапка с годом и стрелками,
-     * разделитель между блоками, повтор строк в каждом блоке, фиолетовые клетки, столбец
-     * корректировки и дорога наверх. Пустая группа и месяц без работы — два разных случая, и
+     * разделители между подтаблицами, повтор строк в каждом блоке, сводная подтаблица с «итого»,
+     * фиолетовые клетки и дорога наверх. Пустая группа и месяц без работы — два разных случая, и
      * различает их шаблон, а не проверка.
      */
     private static function markup(CheckRunner $runner): void
@@ -588,23 +642,55 @@ final class StatisticsChecks
         );
         $runner->assertTrue(
             str_contains($html, '<tr class="white"><td colspan="8">&nbsp;</td></tr>'),
-            'блоки одной таблицы разделены пустой строкой на всю ширину'
+            'подтаблицы одной таблицы разделены пустой строкой на всю ширину'
         );
-        $runner->assertSame(2, substr_count($html, '<tr class="head">'), 'шапка повторяется в каждом блоке');
+        $runner->assertSame(3, substr_count($html, '<tr class="head">'), 'шапка у каждой подтаблицы: две у блоков и одна у сводной');
         $runner->assertSame(
             2,
             substr_count($html, 'title="Иванов Пётр"'),
-            'строка музыканта повторяется в каждом блоке: читать таблицу можно слева направо'
+            'строка музыканта повторяется в каждой подтаблице блока: читать таблицу можно слева направо'
         );
         $runner->assertSame(
             2,
             substr_count($html, '<td>частичный итог</td>'),
-            'у всех блоков, кроме последнего, — частичный итог'
+            'у двух блоков оба правых столбца — «частичный итог»'
         );
-        $runner->assertSame(1, substr_count($html, '<td>итого</td>'), 'итог по строке — только у последнего блока');
-        $runner->assertSame(1, substr_count($html, '<thead>'), 'настоящая шапка таблицы одна: у сводной таблицы');
-        $runner->assertSame(2, substr_count($html, '<table class="musicians">'), 'две таблицы: сводная и сама матрица');
-        $runner->assertSame(13, substr_count($html, '<tr'), 'строк ровно столько, сколько их должно быть');
+        $runner->assertSame(1, substr_count($html, '<td>итого</td>'), '«итого» стоит один раз — в сводной подтаблице');
+        $runner->assertSame(
+            0,
+            substr_count($html, '<thead>'),
+            'настоящей шапки нет: шапка — своя строка <tr class="head"> у каждой подтаблицы'
+        );
+        $runner->assertSame(
+            1,
+            substr_count($html, '<table class="musicians">'),
+            'таблица на экране одна: и подтаблицы, и сводная — её строки'
+        );
+        $runner->assertSame(14, substr_count($html, '<tr'), 'строк ровно столько, сколько их должно быть');
+
+        // Сводная подтаблица: два имени — две клетки, перед «итого» — пустое место до ширины блока.
+        $summaryHead = '<tr class="head"><td>Фамилия</td><td>Имя</td><td>1—5</td><td>6—10</td>'
+            . '<td></td><td></td><td></td><td>итого</td></tr>';
+
+        $runner->assertTrue(
+            str_contains($html, $summaryHead),
+            'в сводной «Фамилия» и «Имя» — две клетки, столбцы названы диапазонами блоков, а справа — «итого»'
+        );
+        $runner->assertSame(
+            self::separatorWidth($data),
+            substr_count($summaryHead, '<td'),
+            'в шапке сводной столько же клеток, сколько в разделителе: ширина у всей таблицы одна'
+        );
+        $runner->assertSame(
+            2,
+            substr_count($html, '<td>Фамилия</td>'),
+            '«Фамилия» — отдельная клетка в каждой подтаблице, кроме первой: там угол со стрелками'
+        );
+        $runner->assertSame(
+            2,
+            substr_count($html, '<td>Имя</td>'),
+            'и «Имя» — тоже отдельная клетка: в одной клетке двух слов нет'
+        );
 
         $runner->assertTrue(
             str_contains(
@@ -628,22 +714,32 @@ final class StatisticsChecks
             'у фиолетовой клетки нет цвета: пометка важнее оттенка'
         );
         $runner->assertTrue(
-            !str_contains($html, '<td>корректировка</td>'),
-            'на первом уровне столбца корректировки нет'
+            !str_contains($html, 'корректировка'),
+            'столбца корректировки на экране нет — ни в шапке, ни в строках (решение 124)'
         );
         $runner->assertTrue(
             str_contains($html, '<p><a href="' . self::levelHref(self::DAY, 2) . '">Показать статистику за 2026 г.</a></p>'),
             'дорога наверх стоит под таблицей'
         );
 
-        // Третий уровень: столбец корректировки, никаких стрелок.
+        // Третий уровень: ни стрелок, ни столбца корректировки — даже у группы с днями корректировок.
         $years = self::years(2);
         $third = self::flatten(
             self::render(self::screen(self::matrix(StatsRepository::LEVEL_YEARS, $years, self::people($years, 7.0), 2), self::DAY))
         );
 
-        $runner->assertTrue(str_contains($third, '<td>корректировка</td>'), 'у группы с корректировками столбец стоит');
-        $runner->assertTrue(str_contains($third, '<td class="points">+7,000</td>'), 'число корректировки печатается как баллы');
+        $runner->assertTrue(
+            !str_contains($third, 'корректировка'),
+            'у группы с корректировками столбца всё равно нет: он вернётся со своим этапом (§8)'
+        );
+        $runner->assertSame(1, substr_count($third, '<tr class="head">'), 'у единственного блока шапка одна');
+        $runner->assertSame(1, substr_count($third, '<td>итого</td>'), 'у единственного блока правый столбец — «итого»');
+        $runner->assertSame(
+            0,
+            substr_count($third, '<td>частичный итог</td>'),
+            'частичного итога при одном блоке нет: он нужен, когда подтаблиц несколько'
+        );
+        $runner->assertSame(0, substr_count($third, '<tr class="white">'), 'и сводной подтаблицы нет: разделителя тоже');
         $runner->assertTrue(!str_contains($third, '&lt;&lt;'), 'на третьем уровне стрелок нет вовсе');
         $runner->assertTrue(!str_contains($third, 'Показать статистику за'), 'и дороги наверх тоже нет');
 
@@ -705,7 +801,7 @@ final class StatisticsChecks
             'и во всплывающей подсказке тоже'
         );
         $runner->assertTrue(!str_contains($escaped, '<b>'), 'чужой разметки в ответе нет');
-        $runner->assertSame(1, substr_count($escaped, '<table'), 'из одного блока сводной таблицы нет: она нужна от трёх');
+        $runner->assertSame(1, substr_count($escaped, '<table'), 'из одного блока сводной подтаблицы нет: она нужна от двух');
     }
 
     // ─── Копия базы ──────────────────────────────────────────────────────────────────────────
@@ -787,6 +883,58 @@ final class StatisticsChecks
 
         $runner->assertSame([], self::first($problems), 'дни месяца: числа, цвета и пометки — по матрице');
 
+        // ── Сводная подтаблица на настоящих числах: частичные итоги блоков и итог строки ──
+        $summary = self::summaryOf($data);
+
+        $runner->assertSame(
+            count(self::headersOf($data)) > 1,
+            $summary !== null,
+            'дни месяца: сводная подтаблица есть ровно тогда, когда блоков больше одного'
+        );
+
+        if ($summary !== null) {
+            $problems = [];
+            $bounds = self::blockBounds($data);
+
+            foreach ($summary['rows'] as $person => $row) {
+                $total = 0.0;
+
+                foreach ($dates as $date) {
+                    $total += (float) ($matrix['rows'][$person]['Баллы'][$date] ?? 0.0);
+                }
+
+                if ($row['total'] !== self::pointsText($total)) {
+                    $problems[] = $row['Фамилия'] . ': итог в сводной — «' . $row['total'] . '», а по столбцам — «'
+                        . self::pointsText($total) . '»';
+                }
+
+                foreach ($row['cells'] as $block => $shown) {
+                    [$from, $to] = $bounds[$block] ?? [0, -1];
+                    $partial = 0.0;
+
+                    for ($cell = $from; $cell <= $to; $cell++) {
+                        $partial += (float) ($matrix['rows'][$person]['Баллы'][$dates[$cell] ?? ''] ?? 0.0);
+                    }
+
+                    if ($shown['text'] !== self::pointsText($partial)) {
+                        $problems[] = $row['Фамилия'] . ': частичный итог ' . ($block + 1) . ' — «'
+                            . $shown['text'] . '», а по столбцам блока — «' . self::pointsText($partial) . '»';
+                    }
+
+                    if ($shown['color'] !== self::colour($partial, self::LIMIT_DAYS)) {
+                        $problems[] = $row['Фамилия'] . ': цвет частичного итога ' . ($block + 1) . ' — #'
+                            . $shown['color'] . ' вместо #' . self::colour($partial, self::LIMIT_DAYS);
+                    }
+                }
+            }
+
+            $runner->assertSame(
+                [],
+                self::first($problems),
+                'дни месяца: в сводной — частичные итоги своих блоков и итог строки, всё по матрице'
+            );
+        }
+
         // ── Месяцы года: столбцы — месяцы, в которые группа работала ──
         $year = substr($last, 0, 4);
         $months = $repository->matrix($instrument, StatsRepository::LEVEL_MONTHS, $last);
@@ -833,7 +981,7 @@ final class StatisticsChecks
 
         $runner->assertSame([], self::first($problems), 'месяцы года: цвет считается по шкале месяцев, а не дней');
 
-        // ── Годы учётного периода: столбец корректировки и итог, который её не считает ──
+        // ── Годы учётного периода: итог без корректировки и без самого столбца ──
         $years = $repository->matrix($instrument, StatsRepository::LEVEL_YEARS, $last);
         $yearData = self::screen($years, $last);
 
@@ -842,16 +990,7 @@ final class StatisticsChecks
             self::namesOf(self::rowsOf($yearData)),
             'годы: строки — все считаемые музыканты группы'
         );
-        $runner->assertSame(
-            (int) $years['correctionDays'] > 0,
-            (bool) $yearData['showCorrection'],
-            'годы: столбец корректировки стоит ровно тогда, когда у группы есть дни корректировок'
-        );
 
-        // Суммы корректировок считаются своим запросом, а не тем же, что у экрана: сходятся две
-        // разные записи одного счёта. Границы взяты у матрицы — проверяется не отбор периода,
-        // а то, что напечатано в столбце.
-        $corrections = self::correctionPoints($pdo, $instrument, (string) $years['from'], (string) $years['to']);
         $problems = [];
         $shownYears = self::rowsOf($yearData);
 
@@ -879,18 +1018,9 @@ final class StatisticsChecks
                     . ' вместо #' . self::colour($sum, self::LIMIT_MONTHS_YEARS);
             }
 
-            $expected = $corrections[$row['Фамилия'] . ' ' . $row['Имя']] ?? 0.0;
-
             foreach ($shownRow['blocks'] as $block) {
-                $shown = $block['correction'];
-
-                if ((bool) $yearData['showCorrection'] && $shown !== self::pointsText($expected)) {
-                    $problems[] = $row['Фамилия'] . ': корректировка «' . (string) $shown
-                        . '», а по таблице «Корректировка» — «' . self::pointsText($expected) . '»';
-                }
-
-                if (!(bool) $yearData['showCorrection'] && $shown !== null) {
-                    $problems[] = $row['Фамилия'] . ': дней корректировок у группы нет, а столбец напечатан';
+                if (array_key_exists('correction', $block) || array_key_exists('correctionColor', $block)) {
+                    $problems[] = $row['Фамилия'] . ': в клетках блока есть столбец корректировки, а на экране его нет';
                 }
             }
         }
@@ -898,7 +1028,7 @@ final class StatisticsChecks
         $runner->assertSame(
             [],
             self::first($problems),
-            'годы: итог — сумма баллов без корректировки, а сама корректировка стоит отдельным столбцом'
+            'годы: итог — сумма баллов, и только они; столбца корректировки нет ни при каких данных (решение 124)'
         );
 
         // ── Разметка настоящего экрана: тот же шаблон, что на сайте, на настоящих числах ──
@@ -913,9 +1043,13 @@ final class StatisticsChecks
 
         $runner->assertSame([], self::first($problems), 'разметка из базы: у каждого считаемого музыканта есть строка');
         $runner->assertSame(
-            count(self::headersOf($data)),
+            count(self::headersOf($data)) + (self::summaryOf($data) === null ? 0 : 1),
             substr_count($html, '<tr class="head">'),
-            'разметка из базы: шапка повторяется столько раз, сколько блоков столбцов'
+            'разметка из базы: шапка у каждой подтаблицы — у блоков и у сводной'
+        );
+        $runner->assertTrue(
+            !str_contains($html, 'корректировка'),
+            'разметка из базы: столбца корректировки нет и на настоящих данных'
         );
         $runner->assertTrue(
             str_contains($html, (string) $group['Ирм']),
@@ -1081,34 +1215,6 @@ final class StatisticsChecks
     }
 
     // ─── Копия базы: свои счета и сравнение списков ──────────────────────────────────────────
-
-    /**
-     * Суммы корректировок по людям — своим запросом, а не тем же, что у экрана: сходятся две
-     * разные записи одного счёта.
-     *
-     * @return array<string, float>  ключ — «Фамилия Имя»
-     */
-    private static function correctionPoints(PDO $pdo, string $instrument, string $from, string $to): array
-    {
-        $statement = $pdo->prepare(
-            'SELECT Фамилия AS Фамилия, Имя AS Имя, COALESCE(SUM(Баллы), 0) AS Баллы'
-            . ' FROM Корректировка'
-            . ' WHERE Инструмент = ? AND Дата BETWEEN ? AND ?'
-            . ' GROUP BY Фамилия, Имя'
-        );
-        $statement->execute([$instrument, $from, $to]);
-
-        /** @var list<array<string, mixed>> $rows */
-        $rows = $statement->fetchAll();
-
-        $points = [];
-
-        foreach ($rows as $row) {
-            $points[(string) $row['Фамилия'] . ' ' . (string) $row['Имя']] = (float) $row['Баллы'];
-        }
-
-        return $points;
-    }
 
     /** Первое число месяца, в который попадает дата. */
     private static function monthStart(string $date): string

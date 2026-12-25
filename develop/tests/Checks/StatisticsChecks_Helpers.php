@@ -290,13 +290,40 @@ trait StatisticsChecks_Helpers
     }
 
     /**
+     * Границы блоков по столбцам: для каждого блока — его первый и последний столбец, с нуля.
+     *
+     * Считаются по ответу экрана, а не по COLUMNS: блок бывает и уже предела (последний из
+     * двадцати столбцов при пределе восемь — шесть), и «пятый столбец второго блока» тогда ошибка.
+     *
+     * @param array<string, mixed> $data
+     * @return list<array{0: int, 1: int}>
+     */
+    private static function blockBounds(array $data): array
+    {
+        $bounds = [];
+        $first = 0;
+
+        foreach ($data['columns'] as $block) {
+            $count = count($block['columns']);
+
+            if ($count > 0) {
+                $bounds[] = [$first, $first + $count - 1];
+            }
+
+            $first += $count;
+        }
+
+        return $bounds;
+    }
+
+    /**
      * Строки таблицы.
      *
      * @param array<string, mixed> $data
      * @return list<array{'Фамилия': string, 'Имя': string, 'total': string, 'totalColor': string,
      *                    'blocks': list<array{'cells': list<array{'text': string, 'purple': bool, 'color': string}>,
-     *                                         'partialTotal': string, 'partialColor': string,
-     *                                         'correction': string|null}>}>
+     *                                         'blockTotal': string, 'blockColor': string}>,
+     *                    'totalWorking': int}>
      */
     private static function rowsOf(array $data): array
     {
@@ -304,10 +331,10 @@ trait StatisticsChecks_Helpers
     }
 
     /**
-     * Сводная таблица — null, когда блоков меньше двух.
+     * Сводная подтаблица — null, когда блок один: её столбцы повторили бы его собственную шапку.
      *
      * @param array<string, mixed> $data
-     * @return array{'columns': list<string>,
+     * @return array{'padding': int, 'columns': list<string>,
      *              'rows': list<array{'Фамилия': string, 'Имя': string,
      *                                 'cells': list<array{'text': string, 'color': string}>,
      *                                 'total': string, 'totalColor': string}>}|null
@@ -344,7 +371,10 @@ trait StatisticsChecks_Helpers
     /**
      * Ширины блоков: сколько столбцов в каждом.
      *
-     * @param list<array{'columns': list<array>, 'range': string, 'partial': bool, 'padding': int}> $blocks
+     * Годится и для сырых блоков StatsBlocks::split(), и для блоков экрана: у обоих столбцы — ключ
+     * 'columns'.
+     *
+     * @param list<array{'columns': list<array>, 'range': string, 'padding': int}> $blocks
      *
      * @return list<int>
      */
@@ -356,7 +386,7 @@ trait StatisticsChecks_Helpers
     /**
      * Пустое место в каждом блоке: сколько клеток добить до ширины самого широкого.
      *
-     * @param list<array{'columns': list<array>, 'range': string, 'partial': bool, 'padding': int}> $blocks
+     * @param list<array{'columns': list<array>, 'range': string, 'padding': int}> $blocks
      *
      * @return list<int>
      */
@@ -366,33 +396,20 @@ trait StatisticsChecks_Helpers
     }
 
     /**
-     * Слова в конце каждого блока: «частичный итог» или «итого».
+     * Слова над правым столбцом подтаблиц.
      *
-     * Работает и с сырым результатом StatsBlocks::split(), и с экраном (data['columns']).
+     * Читаются с экрана: это выбор экрана, а не свойство блоков. Их всего два — «частичный итог»,
+     * когда подтаблиц больше одной, и «итого», когда она одна (решение 124).
      *
-     * @param list<array{'columns': list<array>, 'partial': bool}>|array<string, mixed> $blocks
+     * @param array<string, mixed> $data
      *
      * @return list<string>
      */
-    private static function sumLabelsOf(array $blocks): array
+    private static function sumLabelsOf(array $data): array
     {
-        // Если передан экран — берём его columns и читаем sumLabel.
-        if (isset($blocks['columns']) && !isset($blocks[0])) {
-            /** @var list<array{'sumLabel': string}> $list */
-            $list = $blocks['columns'];
-
-            return array_map(
-                static fn (array $b): string => $b['sumLabel'],
-                $list
-            );
-        }
-
-        /** @var list<array{'partial': bool}> $list */
-        $list = $blocks;
-
         return array_map(
-            static fn (array $b): string => $b['partial'] ? 'частичный итог' : 'итого',
-            $list
+            static fn (array $b): string => (string) $b['sumLabel'],
+            $data['columns']
         );
     }
 
@@ -543,11 +560,5 @@ trait StatisticsChecks_Helpers
     private static function flatten(string $html): string
     {
         return (string) preg_replace('/>\s+</', '><', trim($html));
-    }
-
-    /** Сколько в разметке повторений шапки блоков (<tr class="head">). */
-    private static function headersInLayout(string $html): int
-    {
-        return substr_count($html, '<tr class="head">');
     }
 }
