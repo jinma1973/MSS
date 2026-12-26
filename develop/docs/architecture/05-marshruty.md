@@ -8,7 +8,7 @@
 |---|---|---|---|
 | GET | `/` | переход на учёт своей группы: редирект (303) на `/sum/{своя группа}`, а если своей группы не видно — на `/login` | Просмотр |
 | GET/POST | `/login`, `/logout` | вход и выход | — |
-| GET | `/sum/{group}?from&to&details&view=svg` | баллы группы за период | Просмотр |
+| GET | `/sum/{group}?from&to&details&view=table` | баллы группы за период | Просмотр |
 | GET | `/day/{group}/{date}?month=YYYY-MM` | день + календарь | Просмотр |
 | GET | `/day/{group}/{date}/edit` | форма правки | Изменение |
 | POST | `/day/{group}/{date}` | сохранение → 303 + flash | Изменение |

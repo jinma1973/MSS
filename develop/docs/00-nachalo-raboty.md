@@ -130,7 +130,7 @@ sh /orchestra.host.ru/develop/tests/progon.sh
   шаблоны `views/sum/show.php` и `views/sum/diagram.php`, `PeriodRange` — период из адреса и
   подстановки, `PointsColor` — цвет по числу баллов, `PointsDiagram` — геометрия картинки (всё в
   `src/Domain/Sum/`), `DateText` — «это дата?» одним правилом для периода и для дня,
-  `Format::hours` — часы числом; маршрут `GET /sum/{group}?from&to&details&view=svg` включён в
+  `Format::hours` — часы числом; маршрут `GET /sum/{group}?from&to&details&view=table` включён в
   `index.php` (§17);
 - экран статистики собран 03.12.2026: `StatsController` (`src/Http/Controller/StatsController.php`),
   шаблон `views/statistics/show.php`, `StatsBlocks` (нарезка столбцов) и `StatsCell` (цвет клетки,
@@ -249,7 +249,8 @@ PHPStan чисто. Число случаев в документе не наз�
 в самый конец (03.12.2026). Страница
 двойного вывода, которая стояла здесь раньше, отменена решением заказчика 07.12.2026 (решение 50). Экраны чтения собраны и открыты на сервере: день с календарём на
 `/develop/day/{группа}/{дата}` (03.12.2026), сумма за период на `/develop/sum/{группа}` (03.12.2026;
-диаграмма — `?view=svg`, «дни и часы работы» — `?details`, §17) и статистика на
+умолчание — диаграмма, таблица баллов — `?view=table`, «дни и часы работы» — `?details`; умолчание
+и карта ссылок возвращены к v2 25.12.2026, решение 126, §17) и статистика на
 `/develop/statistics/{группа}/{дата}` (03.12.2026; вид перестроен 21.12.2026, решение 124, `sql-layer/07`). Вход в них — меню в раскладке
 (`views/layout.php`, 12.12.2026) и главная страница `/develop/`: она переводит на учёт своей группы.
 Админ-экраны открыты: `/develop/settings/users` (12.12.2026) и `/develop/settings/groups`

@@ -22,8 +22,8 @@ use Throwable;
  * Проверяется показ, а не запрос: каким выходит на экран период из адреса, какой из трёх видов
  * открывается, что напечатано про человека, который за период не работал, и где стоит кружок
  * на диаграмме. Это место, где ошибку видно заказчику и где её не поймал бы ни один запрос:
- * подставленный вместо непонятой даты сегодняшний день, диаграмма вместо таблицы, красная клетка
- * у честного нуля, кружок не на своей полосе.
+ * подставленный вместо непонятой даты сегодняшний день, не тот вид, который назван адресом, красная
+ * клетка у честного нуля, кружок не на своей полосе.
  *
  * Правила показа записаны здесь ЗАНОВО — своим счётом, своими числами и словами: сколько знаков
  * у баллов, как записываются часы, что печатается вместо нуля в счётчике дней, какой цвет
@@ -296,25 +296,31 @@ final class SumScreenChecks
     // ─── Что показывается ───────────────────────────────────────────────────────
 
     /**
-     * Вид выбирается адресом: по умолчанию таблица баллов, `details` — «дни и часы работы»,
-     * `view=svg` — диаграмма. Диаграмма сильнее: адрес с двумя видами сразу — противоречие,
-     * а не просьба, и ответ на него один. Непонятый период сильнее всего остального: пока период
-     * не назван, показывать нечего ни таблицей, ни картинкой.
+     * Вид выбирается адресом: по умолчанию диаграмма баллов, `view=table` — таблица баллов,
+     * `details` — «дни и часы работы», `view=svg` — та же диаграмма, названная явно: так её зовут
+     * ссылки, которые печатает экран. Умолчание — диаграмма, как в v2: на этот адрес ведут пункт
+     * меню, переход после входа и «Сумма» в карточке группы (решение 126).
      *
-     * В v2 всё было наоборот: умолчанием была диаграмма, а таблица включалась флагом `html`.
+     * Диаграмма сильнее: адрес с двумя видами сразу — противоречие, а не просьба, и ответ на него
+     * один. Непонятый период сильнее всего остального: пока период не назван, показывать нечего
+     * ни таблицей, ни картинкой.
+     *
+     * В v2 таблица включалась флагом `html`, а умолчанием была диаграмма; в v3 таблица называется
+     * флагом `view=table`, а умолчание то же — расхождения с v2 здесь больше нет.
      */
     private static function viewChoice(CheckRunner $runner): void
     {
         $runner->group('Экран суммы: какой вид открывается');
 
-        $runner->assertSame('table', SumController::mode(self::range(self::PERIOD_FROM, self::PERIOD_TO), '', false), 'адрес без вида — таблица баллов');
-        $runner->assertSame('table', SumController::mode(self::range(self::PERIOD_FROM, self::PERIOD_TO), 'table', false), 'view=table — таблица баллов и есть');
-        $runner->assertSame('details', SumController::mode(self::range(self::PERIOD_FROM, self::PERIOD_TO), '', true), 'details — дни и часы работы');
-        $runner->assertSame('svg', SumController::mode(self::range(self::PERIOD_FROM, self::PERIOD_TO), 'svg', false), 'view=svg — диаграмма');
+        $runner->assertSame('svg', SumController::mode(self::range(self::PERIOD_FROM, self::PERIOD_TO), '', false), 'адрес без вида — диаграмма: она и есть умолчание');
+        $runner->assertSame('table', SumController::mode(self::range(self::PERIOD_FROM, self::PERIOD_TO), 'table', false), 'view=table — таблица баллов');
+        $runner->assertSame('details', SumController::mode(self::range(self::PERIOD_FROM, self::PERIOD_TO), '', true), 'details — дни и часы работы: режим сильнее умолчания');
+        $runner->assertSame('svg', SumController::mode(self::range(self::PERIOD_FROM, self::PERIOD_TO), 'svg', false), 'view=svg — диаграмма, названная явно');
         $runner->assertSame('svg', SumController::mode(self::range(self::PERIOD_FROM, self::PERIOD_TO), 'svg', true), 'два вида сразу: диаграмма сильнее, и это одно из двух, а не смесь');
-        $runner->assertSame('problem', SumController::mode(self::range('2026-13-45', self::PERIOD_TO), '', false), 'непонятый период: вместо таблицы — слова');
+        $runner->assertSame('details', SumController::mode(self::range(self::PERIOD_FROM, self::PERIOD_TO), 'table', true), 'view=table с details — «дни и часы»: таблица режима не отменяет');
+        $runner->assertSame('problem', SumController::mode(self::range('2026-13-45', self::PERIOD_TO), '', false), 'непонятый период: вместо диаграммы — слова');
         $runner->assertSame('problem', SumController::mode(self::range('2026-13-45', self::PERIOD_TO), 'svg', true), 'непонятый период сильнее любого вида');
-        $runner->assertSame('table', SumController::mode(self::range(null, null), '', false), 'периода в адресе нет — таблица за период группы');
+        $runner->assertSame('svg', SumController::mode(self::range(null, null), '', false), 'периода в адресе нет — диаграмма за период группы');
     }
 
     /**
@@ -326,8 +332,16 @@ final class SumScreenChecks
     {
         $runner->group('Экран суммы: что напечатано');
 
-        $table = self::screen(self::samplePoints());
-        $runner->assertSame('table', $table['mode'], 'таблица баллов — вид по умолчанию');
+        // Умолчание адреса — диаграмма (решение 126): это то, что человек видит, войдя в приложение.
+        $default = self::screen(self::samplePoints());
+        $runner->assertSame('svg', $default['mode'], 'адрес без вида — диаграмма');
+        $runner->assertSame([], self::tableRows($default), 'на умолчании таблицы баллов нет');
+        $runner->assertSame(3, count(self::diagram($default)['rows']), 'на умолчании картинка собрана — по полосе на музыканта');
+        $runner->assertSame(false, $default['keepDetails'], 'на умолчании «дни и часы» в форму не передаются');
+        $runner->assertSame(false, $default['keepTable'], 'на умолчании и вида в форму не передаётся: умолчанию поле не нужно');
+
+        $table = self::screen(self::samplePoints(), 'table');
+        $runner->assertSame('table', $table['mode'], 'таблица баллов: вид назван адресом прямо');
         $runner->assertSame(
             'Баллы группы Икс за период с 01.09.2026 по 30.09.2026',
             $table['title'],
@@ -351,7 +365,7 @@ final class SumScreenChecks
         $runner->assertSame('115.00', self::diagram($table)['height'], 'высота картинки — 40 на человека без нижнего отступа');
         $runner->assertSame(['from' => self::PERIOD_FROM, 'to' => self::PERIOD_TO], self::form($table), 'в форме — показанный период');
         $runner->assertSame(false, $table['keepDetails'], 'режим «дни и часы» в форме не передаётся, пока он не открыт');
-        $runner->assertSame(self::ADDRESS . '?from=2026-09-01&to=2026-09-30', $table['tableLink'], 'ссылка на баллы — тот же период');
+        $runner->assertSame(true, $table['keepTable'], 'таблица — не умолчание, поэтому её вид форма передаёт скрытым полем');
         $runner->assertSame(self::ADDRESS . '?from=2026-09-01&to=2026-09-30&details', $table['detailsLink'], 'ссылка на дни и часы — тот же период');
         $runner->assertSame(self::ADDRESS . '?from=2026-09-01&to=2026-09-30&view=svg', $table['diagramLink'], 'ссылка на диаграмму — тот же период');
 
@@ -365,9 +379,14 @@ final class SumScreenChecks
             'периода нет — в заголовке границы учёта группы'
         );
         $runner->assertSame(
-            self::ADDRESS . '?from=2019-10-07&to=2026-12-10',
-            $bounds['tableLink'],
+            self::ADDRESS . '?from=2019-10-07&to=2026-12-10&details',
+            $bounds['detailsLink'],
             'периода нет — ссылки ведут на показанный период, а не на пустоту'
+        );
+        $runner->assertSame(
+            self::ADDRESS . '?from=2019-10-07&to=2026-12-10&view=svg',
+            $bounds['diagramLink'],
+            'и диаграмма — на тот же показанный период'
         );
 
         $cleared = self::screen(self::samplePoints(), 'table', [], '', '');
@@ -392,7 +411,7 @@ final class SumScreenChecks
         $runner->assertSame('70.00', self::diagram($flat)['width'], 'картинка из двух полос — 70 шириной');
 
         // Ни одного считаемого музыканта: таблица была бы из одних заголовков.
-        $empty = self::screen([]);
+        $empty = self::screen([], 'table');
         $runner->assertSame(true, $empty['empty'], 'пустая группа — «Нет данных»');
         $runner->assertSame([], self::tableRows($empty), 'пустая группа — ни одной строки');
         $runner->assertSame([], self::diagram($empty)['rows'], 'пустая группа — ни одной полосы');
@@ -424,7 +443,8 @@ final class SumScreenChecks
             self::footer($details),
             'итог «Вся группа» — числа разных дат, часы по группе не считают'
         );
-        $runner->assertSame(self::ADDRESS . '?from=2026-09-01&to=2026-09-30&view=svg', $details['diagramLink'], 'из «дней и часов» есть ссылка на диаграмму');
+        $runner->assertSame(self::ADDRESS . '?from=2026-09-01&to=2026-09-30&view=svg', $details['diagramLink'], 'ссылка «Показать баллы» ведёт на диаграмму: баллы показывает она');
+        $runner->assertSame(false, $details['keepTable'], 'в «днях и часах» вида в форму не передаётся: это не таблица');
 
         $emptyDays = self::screen([], 'details', ['calendarDays' => 30, 'group' => ['РабочихДат' => 0, 'НерабочихДат' => 30], 'musicians' => []]);
         $runner->assertSame([], self::daysRows($emptyDays), 'на пустом периоде строк нет');
@@ -480,7 +500,7 @@ final class SumScreenChecks
         $view = self::view();
 
         // ─── Таблица баллов ───
-        $table = self::flatten(self::render($view, self::screen(self::samplePoints())));
+        $table = self::flatten(self::render($view, self::screen(self::samplePoints(), 'table')));
 
         $runner->assertTrue(
             str_contains($table, '<p><span class="h">Баллы группы Икс за период с 01.09.2026 по 30.09.2026</span></p>'),
@@ -509,6 +529,11 @@ final class SumScreenChecks
         $runner->assertTrue(str_contains($table, '<button type="submit">изменить</button>'), 'баллы: кнопка — слова v2');
         $runner->assertTrue(!str_contains($table, 'name="details"'), 'баллы: режим в форму не передаётся, пока он не открыт');
         $runner->assertTrue(
+            str_contains($table, '<input name="view" type="hidden" value="table">'),
+            'баллы: вид переживает смену периода — иначе «изменить» увело бы с таблицы на диаграмму'
+        );
+        $runner->assertSame(2, substr_count($table, '<a href='), 'баллы: ссылок две — «дни и часы» и диаграмма, и ни одной на саму таблицу');
+        $runner->assertTrue(
             str_contains($table, '<a href="/sum/test_group?from=2026-09-01&amp;to=2026-09-30&amp;details">Показать дни и часы работы</a>'),
             'баллы: ссылка на «дни и часы» — тот же период'
         );
@@ -536,10 +561,13 @@ final class SumScreenChecks
         );
         $runner->assertSame(4, substr_count($details, '<tr'), 'дни и часы: шапка, два музыканта и итог');
         $runner->assertTrue(str_contains($details, '<input name="details" type="hidden" value="">'), 'дни и часы: режим переживает смену периода — скрытое поле');
+        $runner->assertTrue(!str_contains($details, 'name="view"'), 'дни и часы: вида в форме нет — это не таблица');
         $runner->assertTrue(
-            str_contains($details, '<a href="/sum/test_group?from=2026-09-01&amp;to=2026-09-30">Показать баллы</a>'),
-            'дни и часы: ссылка на баллы — без режима'
+            str_contains($details, '<a href="/sum/test_group?from=2026-09-01&amp;to=2026-09-30&amp;view=svg">Показать баллы</a>'),
+            'дни и часы: «Показать баллы» — слова v2, а ведут они на диаграмму'
         );
+        $runner->assertSame(1, substr_count($details, '<a href='), 'дни и часы: ссылка одна — на баллы, и больше никаких');
+        $runner->assertTrue(!str_contains($details, 'Показать диаграмму'), 'дни и часы: «Показать диаграмму» больше не печатается');
         $runner->assertTrue(!str_contains($details, '<svg'), 'дни и часы: картинки здесь нет');
 
         // ── Диаграмма ──
@@ -571,16 +599,24 @@ final class SumScreenChecks
         );
         $runner->assertTrue(!str_contains($svg, '<table'), 'диаграмма: таблицы под картинкой нет');
         $runner->assertTrue(
-            str_contains($svg, '<a href="/sum/test_group?from=2026-09-01&amp;to=2026-09-30">Показать баллы</a>'),
-            'диаграмма: с картинки видна дорога к числам'
+            str_contains($svg, '<a href="/sum/test_group?from=2026-09-01&amp;to=2026-09-30&amp;details">Показать дни и часы работы</a>'),
+            'диаграмма: с картинки — дорога к «дням и часам работы»'
         );
+        $runner->assertTrue(!str_contains($svg, 'Показать баллы'), 'диаграмма: «Показать баллы» на ней нет — баллы и есть эта картинка');
         $runner->assertTrue(!str_contains($svg, 'Показать диаграмму'), 'диаграмма: ссылки на саму себя нет');
+        $runner->assertSame(1, substr_count($svg, '<a href='), 'диаграмма: ссылка на экране одна');
+        $runner->assertTrue(!str_contains($svg, 'name="view"'), 'диаграмма: вида в форме нет — она и есть умолчание');
 
         // ─── Слова вместо таблицы ───
-        $empty = self::flatten(self::render($view, self::screen([])));
+        $empty = self::flatten(self::render($view, self::screen([], 'table')));
         $runner->assertTrue(str_contains($empty, '<p class="no_data">Нет данных</p>'), 'пустая группа: слово «Нет данных» вместо таблицы');
         $runner->assertTrue(!str_contains($empty, '<table'), 'пустая группа: таблицы из одних заголовков нет');
         $runner->assertTrue(str_contains($empty, '<form method="get"'), 'пустая группа: из пустого периода остаётся дорога — форма');
+
+        // Умолчание — диаграмма, и на пустой группе оно тоже говорит словами, а не пустой картинкой.
+        $emptyDefault = self::flatten(self::render($view, self::screen([], 'svg')));
+        $runner->assertTrue(str_contains($emptyDefault, '<p class="no_data">Нет данных</p>'), 'пустая группа на умолчании: «Нет данных» и здесь');
+        $runner->assertTrue(!str_contains($emptyDefault, '<svg'), 'пустая группа на умолчании: пустой картинки нет');
 
         $problem = self::flatten(self::render($view, self::screen([], 'problem', [], '2026-13-45', self::PERIOD_TO)));
         $runner->assertTrue(
@@ -595,7 +631,7 @@ final class SumScreenChecks
         $escaped = self::flatten(
             self::render(
                 $view,
-                self::screen([['Фамилия' => 'Иванов<b>', 'Имя' => '<Пётр>', 'Баллы' => 1.0, 'РабочихСтрок' => 1]])
+                self::screen([['Фамилия' => 'Иванов<b>', 'Имя' => '<Пётр>', 'Баллы' => 1.0, 'РабочихСтрок' => 1]], 'table')
             )
         );
         $runner->assertTrue(str_contains($escaped, '<td>Иванов&lt;b&gt;</td>'), 'экранирование: знаки в фамилии не становятся разметкой');
@@ -875,7 +911,8 @@ final class SumScreenChecks
 
     /**
      * Данные экрана на выдуманных строках — без базы и без настроек: то, чем проверяются
-     * заголовок, строки, форма и ссылки.
+     * заголовок, строки, форма и ссылки. Умолчание вида здесь то же, что у адреса, — диаграмма
+     * (решение 126): случай, которому нужен другой вид, называет его прямо.
      *
      * @param list<array{Фамилия: string, Имя: string, Баллы: float, РабочихСтрок: int}> $points
      * @param array{calendarDays: int, group: array{РабочихДат: int, НерабочихДат: int},
@@ -886,7 +923,7 @@ final class SumScreenChecks
      */
     private static function screen(
         array $points,
-        string $mode = 'table',
+        string $mode = 'svg',
         array $days = [],
         ?string $from = self::PERIOD_FROM,
         ?string $to = self::PERIOD_TO
