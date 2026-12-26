@@ -16,6 +16,9 @@
  * @var bool $paid
  * @var string $comment
  * @var string $editor
+ * @var array{href: string, text: string} $statsLink адрес и слова ссылки на статистику месяца этого
+ *     дня; стоит в самом низу экрана и печатается всегда — и у пустого дня, и у дня за границей
+ *     учёта (пустой период честно открывается пустой таблицей, §7)
  * @var list<array<string, string>> $rows
  * @var string $calendarHtml
  * @var string|null $flash слово о том, что случилось перед этим переходом (§5 и §7);
@@ -100,3 +103,8 @@ use App\Support\View\Format;
 <?php if ($editor !== ''): ?>
 <p class="editorinfo"><?= e($editor) ?></p>
 <?php endif; ?>
+<?php // Ссылка на статистику месяца — в самом низу экрана дня (решение 125). Слова те же, что
+// у ссылок наверх на самом экране статистики: «Показать статистику за декабрь 2026 г.».
+// В v2 такая строка стояла в этом же месте, но закомментированной, а её условие
+// (has_statistics_link — «в этом месяце были рабочие дни») ничего не сторожило ?>
+<p><a href="<?= e($statsLink['href']) ?>"><?= e($statsLink['text']) ?></a></p>

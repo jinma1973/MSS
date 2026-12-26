@@ -133,6 +133,7 @@ final class DayScreenChecks
     {
         self::rowsOfDay($runner);
         self::editLink($runner);
+        self::statisticsLink($runner);
 
         // Клетки ищутся по датам: если сетка месяца построена неверно, нужной клетки просто нет.
         // Это одна ошибка, а не обвал всего прогона, поэтому случай ловится и печатается.
@@ -198,6 +199,93 @@ final class DayScreenChecks
         $runner->assertTrue(
             !str_contains(self::flatten(self::render($view, $without)), 'редактировать'),
             'без права «Изменение» ссылки на экране нет вовсе'
+        );
+    }
+
+    // ─── Ссылка на статистику ────────────────────────────────────────────────────
+
+    /**
+     * Ссылка на статистику месяца — в самом низу экрана дня (решение 125).
+     *
+     * Проверка повторяет правило своими словами — «Показать статистику за декабрь 2026 г.»
+     * и адрес `/statistics/{группа}/{день}?level=1`, — а не пересказывает то, что вернул контроллер.
+     * Другой месяц и год в случаях стоят затем, чтобы вписанное «декабрь 2026» не прошло за правило,
+     * а пустой день и день за границей учёта — затем, что месяц открывается и без данных: пустая
+     * таблица честнее пропавшей ссылки. Самый низ страницы проверяется концом разметки, а не
+     * поиском ссылки в ней: ссылку, унесённую наверх, поиск бы не заметил.
+     */
+    private static function statisticsLink(CheckRunner $runner): void
+    {
+        $runner->group('Экран дня: ссылка на статистику');
+
+        $view = self::view();
+        $address = self::address('/statistics/test_group/2026-12-08?level=1');
+        $text = 'Показать статистику за декабрь 2026 г.';
+        $data = self::screen(self::sampleRows(), '2026-12-08', self::sampleDayRow());
+
+        $runner->assertSame(
+            $address,
+            $data['statsLink']['href'],
+            'адрес — статистика месяца этого дня, уровень показа — дни (1)'
+        );
+        $runner->assertSame($text, $data['statsLink']['text'], 'слова ссылки — «Показать статистику за декабрь 2026 г.»');
+        $runner->assertTrue(
+            str_ends_with(
+                self::flatten(self::render($view, $data)),
+                '<p><a href="' . $address . '">' . $text . '</a></p>'
+            ),
+            'ссылка стоит в самом низу экрана дня: ниже неё на экране ничего нет'
+        );
+
+        // Другой месяц и год: месяц и год берутся у дня, а не вписаны в слова и не взяты у календаря
+        // (календарь можно открыть на другом месяце — подсказкой в адресе, — и ссылка за ним не идёт).
+        $other = self::screen(self::sampleRows(), '2027-01-15', self::sampleDayRow());
+        $runner->assertSame(
+            self::address('/statistics/test_group/2027-01-15?level=1'),
+            $other['statsLink']['href'],
+            'другой день — свой месяц и год в адресе'
+        );
+        $runner->assertSame(
+            'Показать статистику за январь 2027 г.',
+            $other['statsLink']['text'],
+            'другой день — свои слова: «за январь 2027 г.»'
+        );
+        $runner->assertSame(
+            $address,
+            self::screen(self::sampleRows(), '2026-12-08', self::sampleDayRow(), month: '2027-01')['statsLink']['href'],
+            'календарь на чужом месяце — ссылка всё равно про месяц дня'
+        );
+
+        // Права «Изменение» ссылка не спрашивает: на статистику дня хватает права «Просмотр»,
+        // а оно есть у каждого, кому виден сам экран дня.
+        $runner->assertSame(
+            $data['statsLink'],
+            self::screen(self::sampleRows(), '2026-12-08', self::sampleDayRow(), canEdit: true)['statsLink'],
+            'права «Изменение» ссылка не спрашивает — она есть и там, где правки не предлагают'
+        );
+
+        // Пустой день и день за границей учёта: статистика за такой месяц открывается пустой
+        // таблицей (§7), поэтому ссылка на экране остаётся.
+        $emptyHtml = self::flatten(self::render(
+            $view,
+            self::screen([], '2026-12-05', null, self::sampleFacts(), null, '2026-12-01')
+        ));
+        $runner->assertTrue(
+            str_ends_with(
+                $emptyHtml,
+                '<p><a href="' . self::address('/statistics/test_group/2026-12-05?level=1') . '">'
+                . $text . '</a></p>'
+            ),
+            'пустой день: ссылка на месте — пустой месяц открывается пустой таблицей'
+        );
+
+        $beforeFirstHtml = self::flatten(self::render(
+            $view,
+            self::screen([], '2026-11-20', null, self::sampleFacts(), null, '2026-12-01')
+        ));
+        $runner->assertTrue(
+            str_contains($beforeFirstHtml, self::address('/statistics/test_group/2026-11-20?level=1')),
+            'день за границей учёта: ссылка тоже есть'
         );
     }
 
