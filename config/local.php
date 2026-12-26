@@ -19,8 +19,8 @@ declare(strict_types=1);
 
 return [
     'db' => [
-        'name' => 'vh42745',
-        'user' => 'vh42745',
+        'name' => 'vh42745_1',
+        'user' => 'vh42745_1',
         'password' => 'a4hYA7Fk',  // вписать пароль пользователя БД
     ],
 
