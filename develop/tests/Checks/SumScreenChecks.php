@@ -64,14 +64,18 @@ final class SumScreenChecks
     private const SHOWN_PROBLEMS = 5;
 
     /**
-     * Знаки после запятой у баллов и запись даты в строке периода — умолчания настроек
-     * display.precision и calendar.date_format (§16).
+     * Знаки после запятой у баллов на экране суммы и запись даты в строке периода — умолчания
+     * настроек display.sum_precision и calendar.date_format (§16).
      *
      * Значения записаны здесь, а не прочитаны из настроек: правила показа проверка повторяет
      * своим счётом (pointsText, dateNumeric), а экрану то же самое уходит аргументами вызова
      * SumController::screenData — как оно уходит и на самой странице.
+     *
+     * Знаков у суммы один (решение 127), и это её собственная настройка, а не общая «Знаков после
+     * запятой при выводе» с умолчанием три: у дней и статистики она и остаётся тройкой, а экран
+     * суммы печатает и таблицу, и диаграмму одним числом знаков.
      */
-    private const DISPLAY_PRECISION = 3;
+    private const SUM_PRECISION = 1;
 
     /** Место знака у нуля: неразрывный пробел (решение 103) — так печатал v2. */
     private const SIGN_PLACE = "\u{00A0}";
@@ -90,6 +94,11 @@ final class SumScreenChecks
         self::diagramGeometry($runner);
 
         self::viewChoice($runner);
+
+        // Знаков у суммы своя настройка (решение 127): какое число знаков экран берёт — видно
+        // по тому, какую настройку он читает, и это единственное место, где это видно.
+        self::precisionSetting($runner);
+
         self::screenRows($runner);
         self::markup($runner);
 
@@ -351,12 +360,12 @@ final class SumScreenChecks
         $runner->assertSame(false, $table['empty'], 'в группе есть считаемые музыканты — не «Нет данных»');
         $runner->assertSame(
             [
-                ['Фамилия' => 'Иванов', 'Имя' => 'Пётр', 'Баллы' => '+12,500', 'Цвет' => 'c8f8c8', 'Нерабочий' => false],
-                ['Фамилия' => 'Петров', 'Имя' => 'Илья', 'Баллы' => "\u{00A0}0,000", 'Цвет' => 'e0e0e0', 'Нерабочий' => false],
-                ['Фамилия' => 'Сидоров', 'Имя' => 'Анна', 'Баллы' => '-3,250', 'Цвет' => 'e6dada', 'Нерабочий' => true],
+                ['Фамилия' => 'Иванов', 'Имя' => 'Пётр', 'Баллы' => '+12,5', 'Цвет' => 'c8f8c8', 'Нерабочий' => false],
+                ['Фамилия' => 'Петров', 'Имя' => 'Илья', 'Баллы' => "\u{00A0}0,0", 'Цвет' => 'e0e0e0', 'Нерабочий' => false],
+                ['Фамилия' => 'Сидоров', 'Имя' => 'Анна', 'Баллы' => '-3,3', 'Цвет' => 'e6dada', 'Нерабочий' => true],
             ],
             self::tableRows($table),
-            'строки баллов: три знака после запятой, цвет — по числу, работавший за период помечен'
+            'строки баллов: один знак после запятой — своя настройка суммы (решение 127), цвет — по числу, работавший за период помечен'
         );
         $runner->assertSame([], self::daysRows($table), 'на таблице баллов строк «дней и часов» нет');
         $runner->assertSame(null, self::footer($table), 'на таблице баллов итога «Вся группа» нет');
@@ -511,11 +520,11 @@ final class SumScreenChecks
             'баллы: шапка из трёх столбцов — слова v2'
         );
         $runner->assertTrue(
-            str_contains($table, '<tr style="background-color: #c8f8c8"> <td>Иванов</td> <td>Пётр</td> <td class="points">+12,500</td>'),
+            str_contains($table, '<tr style="background-color: #c8f8c8"> <td>Иванов</td> <td>Пётр</td> <td class="points">+12,5</td>'),
             'баллы: фон всей строки — по числу баллов, баллы — вправо моноширинным'
         );
         $runner->assertTrue(
-            str_contains($table, '<td class="points no_data">-3,250</td>'),
+            str_contains($table, '<td class="points no_data">-3,3</td>'),
             'баллы: за неработавшего — видно, что он не работал, а не только его ноль'
         );
         $runner->assertSame(4, substr_count($table, '<tr'), 'баллы: строк столько, сколько нужно — шапка и три музыканта');
@@ -582,7 +591,7 @@ final class SumScreenChecks
             'диаграмма: указатель — круг с обводкой в четыре пикселя'
         );
         $runner->assertTrue(
-            str_contains($svg, 'style="font-size: 21pt; font-weight: bold" fill="white" text-anchor="middle" textLength="46.50" lengthAdjust="spacingAndGlyphs">+12,500</text>'),
+            str_contains($svg, 'style="font-size: 21pt; font-weight: bold" fill="white" text-anchor="middle" textLength="46.50" lengthAdjust="spacingAndGlyphs">+12,5</text>'),
             'диаграмма: баллы напечатаны в кружке — размер шрифта в разметке, а не в CSS'
         );
         $runner->assertTrue(
@@ -645,6 +654,74 @@ final class SumScreenChecks
             )
         );
         $runner->assertTrue(str_contains($escapedSvg, '>Иванов&lt;b&gt; &lt;Пётр&gt;</text>'), 'экранирование: имя в картинке тоже экранировано');
+    }
+
+    // ─── Настройка знаков у суммы ────────────────────────────────────────────
+
+    /**
+     * Знаков после запятой у суммы — своя настройка (решение 127).
+     *
+     * Числами разметки этого не покажешь: сменив настройку, экран напечатал бы другое, и случаи
+     * на выдуманных строках остались бы зелёными. Здесь читается сам код экрана — какую настройку
+     * он берёт. Так же проверяется и обратное: что дни и статистика остались на общей настройке.
+     * Она про баллы вообще, и трогать её экран суммы не вправе — иначе одно число знаков стало бы
+     * трогать три экрана вместо одного, а этого ни заказчик не просил, и в решении 127 нет.
+     *
+     * Читается файлом, а не через класс: значение настройки приходит в контроллер из таблицы
+     * и config.php, а «какое имя он спрашивает» видно только в нём самом.
+     */
+    private static function precisionSetting(CheckRunner $runner): void
+    {
+        $runner->group('Экран суммы: знаков после запятой');
+
+        $sum = self::source('src/Http/Controller/SumController.php');
+
+        if ($sum === '') {
+            $runner->fail('Экран суммы: знаков после запятой', 'не прочитан файл src/Http/Controller/SumController.php');
+
+            return;
+        }
+
+        $runner->assertTrue(
+            str_contains($sum, "'display.sum_precision'"),
+            'экран суммы берёт своё число знаков — настройку display.sum_precision'
+        );
+        $runner->assertTrue(
+            !str_contains($sum, "'display.precision'"),
+            'общей настройки знаков экран суммы не читает: у него своя (решение 127)'
+        );
+
+        $others = [
+            'src/Http/Controller/DayController.php' => 'экран дня',
+            'src/Http/Controller/StatsController.php' => 'экран статистики',
+        ];
+
+        foreach ($others as $path => $word) {
+            $code = self::source($path);
+
+            if ($code === '') {
+                $runner->fail('Экран суммы: знаков после запятой', 'не прочитан файл ' . $path);
+
+                continue;
+            }
+
+            $runner->assertTrue(
+                str_contains($code, "'display.precision'"),
+                $word . ': баллы печатаются по общей настройке знаков — display.precision'
+            );
+            $runner->assertTrue(
+                !str_contains($code, "'display.sum_precision'"),
+                $word . ': настройка знаков суммы здесь ни при чём — она у экрана суммы'
+            );
+        }
+    }
+
+    /** Текст файла программы: по нему видно, какую настройку читает экран. */
+    private static function source(string $path): string
+    {
+        $full = dirname(__DIR__, 2) . '/' . $path;
+
+        return is_file($full) ? (string) file_get_contents($full) : '';
     }
 
     // ─── Копия базы ───────────────────────────────────────────────────────
@@ -939,7 +1016,7 @@ final class SumScreenChecks
             $to,
             // §16: знаки у баллов и запись даты экран читает из настроек — сюда они приходят
             // значениями, потому что настроек проверка не читает.
-            self::DISPLAY_PRECISION,
+            self::SUM_PRECISION,
             self::DATE_FORMAT
         );
     }
@@ -972,7 +1049,7 @@ final class SumScreenChecks
             $from,
             $to,
             // §16: то же, что на странице, — знаки у баллов и запись даты из настроек.
-            self::DISPLAY_PRECISION,
+            self::SUM_PRECISION,
             self::DATE_FORMAT
         );
     }
@@ -1187,11 +1264,11 @@ final class SumScreenChecks
             + $radiusX + $stroke / 2;
     }
 
-    /** Баллы на экране — три знака (умолчание настройки display.precision, §16) и запятая. */
+    /** Баллы на экране суммы — один знак (умолчание настройки display.sum_precision, §16) и запятая. */
     private static function pointsText(float $points): string
     {
-        $rounded = round($points, self::DISPLAY_PRECISION);
-        $text = number_format($rounded, self::DISPLAY_PRECISION, ',', '');
+        $rounded = round($points, self::SUM_PRECISION);
+        $text = number_format($rounded, self::SUM_PRECISION, ',', '');
 
         // Ненулевой балл печатается со знаком, а у нуля на месте знака — неразрывный пробел
         // (решения 101 и 103): так писал v2 и так просил заказчик.
@@ -1200,7 +1277,7 @@ final class SumScreenChecks
         }
 
         // Минус приписывать нечего: он уже в самой записи number_format, и второй дал бы
-        // «--3,250» — тот же урок, что и в Format::points (§12).
+        // «--3,3» — тот же урок, что и в Format::points (§12).
         return $rounded > 0.0 ? '+' . $text : $text;
     }
 

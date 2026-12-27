@@ -48,7 +48,8 @@ use InvalidArgumentException;
  * calendar.day_offset, §16) читает точка входа, и им открывается пункт меню «Календарь работы»
  * (решение 97), а экраны день из адреса только показывают. Запись даты в строке периода
  * и знаков у баллов тоже настройки (§16), и приходят они сюда числами: сборка данных чистая
- * и настроек не читает.
+ * и настроек не читает. Знаков у суммы своя настройка — display.sum_precision (решение 127):
+ * здесь баллы печатают и таблица, и диаграмма, и число знаков у обоих видов одно.
  */
 final class SumController
 {
@@ -128,7 +129,7 @@ final class SumController
             self::address($latin),
             $from,
             $to,
-            $settings->int('display.precision'),
+            $settings->int('display.sum_precision'),
             $settings->text('calendar.date_format')
         );
 
@@ -194,7 +195,8 @@ final class SumController
      *                                      итог «Вся группа», картинка.
      *
      * @param array{Инструмент: string, Instrument: string, Ирм: string, НормаОплаты: float|null} $group
-     * @param int    $precision  сколько знаков после запятой показывать у баллов (§16)
+     * @param int    $precision  сколько знаков после запятой показывать у баллов: настройка
+     *                           display.sum_precision, одна на таблицу и диаграмму (§16)
      * @param string $dateFormat запись даты в строке периода: слово из списка (§16)
      * @param list<array{Фамилия: string, Имя: string, Баллы: float, РабочихСтрок: int}> $points
      * @param array{calendarDays: int, group: array{РабочихДат: int, НерабочихДат: int},
