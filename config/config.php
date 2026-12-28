@@ -48,7 +48,7 @@ return [
      *                        (решение 58), и строка сама получит ключ, как только секрет появится.
      */
     'auth' => [
-        'password_cost' => 10,
+        'password_cost' => 11,
         'delay_seconds' => 2,
         'lookup_secret' => '',
     ],
