@@ -37,7 +37,7 @@ $outside = $docRoot !== false && $cfgDir !== false
 </tbody>
 </table>
 
-<p id="session-warning" class="error" hidden>Сессия скоро истечёт, сохраните изменения.</p>
+<p id="session-warning" class="warning" hidden>Сессия скоро истечёт, сохраните изменения.</p>
 
 <h2>База данных</h2>
 

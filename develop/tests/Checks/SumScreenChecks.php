@@ -556,8 +556,8 @@ final class SumScreenChecks
         $details = self::flatten(self::render($view, self::screen([], 'details', self::sampleDays())));
 
         $runner->assertTrue(
-            str_contains($details, '<p class="warning">Таблица ниже не может быть использована для определения очерёдности отдыха! С этой целью используйте таблицу баллов.</p>'),
-            'дни и часы: предупреждение — слова v2 буквально'
+            str_contains($details, '<p class="warning caption">Таблица ниже не может быть использована для определения очерёдности отдыха! С этой целью используйте таблицу баллов.</p>'),
+            'дни и часы: предупреждение — слова v2 буквально, и цвет у него общий со всеми предупреждениями сайта (решение 130)'
         );
         $runner->assertTrue(str_contains($details, '<td>Рабочие<br>часы</td>'), 'дни и часы: шапка столбцов разбита переводом строки — так тесно');
         $runner->assertTrue(
@@ -928,8 +928,8 @@ final class SumScreenChecks
 
         $detailsMarkup = self::flatten(self::render(self::view(), $details));
         $runner->assertTrue(
-            str_contains($detailsMarkup, '<p class="warning">Таблица ниже не может быть использована'),
-            'дни и часы: предупреждение об очерёдности отдыха напечатано'
+            str_contains($detailsMarkup, '<p class="warning caption">Таблица ниже не может быть использована'),
+            'дни и часы: предупреждение об очерёдности отдыха напечатано, и размер подписи — свой, 6pt, от класса .caption'
         );
         $runner->assertSame(
             2 + count($days['musicians']),

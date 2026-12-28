@@ -178,7 +178,10 @@ if ($user->can(Rights::SERVICE)) {
 ?>
 <div class="menu"><?= implode(' | ', $items) ?></div>
 <hr>
-<p class="session_warning" id="session-warning" hidden>Сессия заканчивается: если вы что-то
+<?php // Слово о конце сессии — предупреждение, и красится оно общей краской предупреждений ?>
+<?php // сайта (решение 130): к своему классу `.session_warning` (отступы и спрятанье) добавлен ?>
+<?php // `.warning` — он и красит ?>
+<p class="session_warning warning" id="session-warning" hidden>Сессия заканчивается: если вы что-то
 заполнили, сохраните это сейчас — после окончания срока страница попросит войти заново.</p>
 <?php endif; ?>
 <?php // $content — уже собранная разметка шаблона, экранировать её нельзя ?>
