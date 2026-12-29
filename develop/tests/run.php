@@ -38,6 +38,7 @@ use App\Tests\Checks\MetaChecks;
 use App\Tests\Checks\ParamsChecks;
 use App\Tests\Checks\PeriodChecks;
 use App\Tests\Checks\PointsChecks;
+use App\Tests\Checks\RunChecks;
 use App\Tests\Checks\SettingsChecks;
 use App\Tests\Checks\SqlLogChecks;
 use App\Tests\Checks\StatsChecks;
@@ -170,6 +171,10 @@ try {
 
 $runner = new CheckRunner();
 
+// Предупреждение PHP — находка прогона (решение 137), и счёт заводится до первого случая:
+// считать нужно и то, что случаи говорят мимо своих сверок. Заводится один раз на прогон.
+$runner->watchPhp();
+
 // ─── Какие случаи идут в этот прогон ────────────────────────────────────────────
 //
 // По умолчанию — все, и это правило: набор случаев один и тот же у страницы /_tests и у консоли
@@ -190,8 +195,8 @@ $wanted = static function (string $name) use ($onlyCases, &$knownCases): bool {
     return $onlyCases === null || in_array($name, $onlyCases, true);
 };
 
-// Порядок — от простого к сложному: меню каркаса (оно не читает ни базы, ни настроек), группы
-// и границы учёта (без них не выбрать данные для
+// Порядок — от простого к сложному: правила прогона и меню каркаса (ни то, ни другое не читает
+// ни базы, ни настроек), группы и границы учёта (без них не выбрать данные для
 // остальных проверок), формула, календарь и состояния дня, день, сумма за период, статистика,
 // настройки. Календарь идёт после границ учёта: он сверяет свои состояния с экраном дня,
 // а для этого нужны группы, у которых эти границы посчитаны. Экраны идут последними:
@@ -202,6 +207,12 @@ $wanted = static function (string $name) use ($onlyCases, &$knownCases): bool {
 // для всех страниц, поэтому случай меню не зависит ни от чего, что готовят соседи по прогону.
 if ($wanted('MenuChecks')) {
     MenuChecks::run($runner);
+}
+
+// Правила самого прогона — сразу за каркасом: случаю нужны только файлы, ни базы, ни настроек,
+// а сторожит он то, на чём стоят все остальные случаи (решение 137).
+if ($wanted('RunChecks')) {
+    RunChecks::run($runner);
 }
 
 if ($wanted('GroupChecks')) {

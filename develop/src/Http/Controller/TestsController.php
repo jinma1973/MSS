@@ -23,6 +23,7 @@ use App\Tests\Checks\MetaChecks;
 use App\Tests\Checks\ParamsChecks;
 use App\Tests\Checks\PeriodChecks;
 use App\Tests\Checks\PointsChecks;
+use App\Tests\Checks\RunChecks;
 use App\Tests\Checks\SettingsChecks;
 use App\Tests\Checks\SqlLogChecks;
 use App\Tests\Checks\StatsChecks;
@@ -77,10 +78,17 @@ final class TestsController
 
         $runner = new CheckRunner();
 
+        // Предупреждение PHP — находка прогона (решение 137), и счёт заводится до первого случая:
+        // считать нужно и то, что случаи говорят мимо своих сверок.
+        $runner->watchPhp();
+
         // Тот же порядок и те же случаи, что в консоли (tests/run.php): расхождение между
         // страницей и командой означало бы, что проверки зависят от способа запуска.
         // Меню каркаса — первым: оно не читает ни базы, ни настроек.
         MenuChecks::run($runner);
+        // Правила самого прогона — сразу за каркасом: случаю нужны только файлы, ни базы,
+        // ни настроек, а сторожит он то, на чём стоят все остальные случаи (решение 137).
+        RunChecks::run($runner);
         GroupChecks::run($runner, $pdo);
         MetaChecks::run($runner, $pdo);
         CalendarChecks::run($runner, $pdo);

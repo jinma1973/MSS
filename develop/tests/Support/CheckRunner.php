@@ -18,11 +18,38 @@ use Throwable;
  * (tests/Checks), поэтому при появлении Composer их можно обернуть в PHPUnit
  * без переписывания: меняется только способ показа.
  *
+ * Сюда же приходит и то, что PHP говорит мимо сверок: предупреждение или замечание
+ * становится находкой прогона (решение 137, `watchPhp()`), потому что печать сообщения
+ * в отчёт — это не сверка, и числа прогона такого не ловят (§12).
+ *
  * Если появится PHPUnit, этот файл не придётся выбрасывать: обёртка на десять строк
  * прогоняет те же проверки и падает на первой ошибке.
  */
 final class CheckRunner
 {
+    /**
+     * Раздел отчёта для предупреждений PHP: он идёт последним (решение 137).
+     */
+    public const PHP_GROUP = 'Предупреждения PHP';
+
+    /**
+     * Разряды сообщений PHP, о которых прогон судит, и слова о них в отчёте.
+     *
+     * Смертельных разрядов (`E_USER_ERROR` и прочих) здесь нет нарочно: они останавливают
+     * работу, и вести их должен сам PHP, а не отчёт. Разряд не из этого списка прогон
+     * не считает и не перехватывает.
+     *
+     * @var array<int, string>
+     */
+    private const PHP_WORDS = [
+        E_WARNING => 'Предупреждение PHP',
+        E_NOTICE => 'Замечание PHP',
+        E_USER_WARNING => 'Предупреждение PHP',
+        E_USER_NOTICE => 'Замечание PHP',
+        E_DEPRECATED => 'Устаревшее в PHP',
+        E_USER_DEPRECATED => 'Устаревшее в PHP',
+    ];
+
     /**
      * @var list<array{group: string, name: string, ok: bool, skipped: bool,
      *                  expected: string, actual: string}>
@@ -32,11 +59,127 @@ final class CheckRunner
     private string $group = '';
 
     /**
+     * Сказанное PHP за время прогона: слово о беде, само сообщение и место.
+     *
+     * @var list<array{word: string, message: string, place: string}>
+     */
+    private array $php = [];
+
+    private bool $phpWatched = false;
+
+    private bool $phpClosed = false;
+
+    /**
      * Название раздела: следующие проверки попадут в него.
      */
     public function group(string $name): void
     {
         $this->group = $name;
+    }
+
+    // ─── Предупреждения PHP ──────────────────────────────────────────────────────
+
+    /**
+     * Считать сказанное PHP находкой прогона (решение 137).
+     *
+     * Заводится до первого случая: сообщение, напечатанное мимо сверок, иначе остаётся
+     * незамеченным — так восемь пар предупреждений о незнакомой переменной шаблона
+     * (`Undefined variable $statsLink`) прошли прогоном 25.12.2026 при нуле непройденных (§12).
+     * Счёт уходит в отчёт своим разделом, последним: каждое сообщение — непройденный случай
+     * с текстом беды и местом, а не отдельная строка лога.
+     *
+     * Берутся разряды из `PHP_WORDS` — предупреждение, замечание, устаревшее — и берутся
+     * независимо от настройки хостинга: `error_reporting(E_ALL)` здесь нарочно, иначе
+     * `error_reporting` из php.ini решал бы, что видит прогон. Подавленное нарочно (`@`)
+     * остаётся в силе: `@` спрашивают затем, чтобы сообщение не считалось, — это довод случая,
+     * а не забытое место.
+     */
+    public function watchPhp(): void
+    {
+        if ($this->phpWatched) {
+            return;
+        }
+
+        $this->phpWatched = true;
+        error_reporting(E_ALL);
+
+        set_error_handler(function (int $severity, string $message, string $file, int $line): bool {
+            $word = self::phpWord($severity);
+
+            if ($word === '') {
+                // Разряд, о котором прогон не судит: пусть PHP ведёт себя как всегда.
+                return false;
+            }
+
+            if ((error_reporting() & $severity) === 0) {
+                // Сказано под `@` — этого и хотели.
+                return false;
+            }
+
+            $this->php[] = [
+                'word' => $word,
+                'message' => $message,
+                'place' => self::phpPlace($file, $line),
+            ];
+
+            // Печатать нечего: сообщение уже находка, и о ней говорит отчёт — один раз.
+            return true;
+        });
+    }
+
+    /**
+     * Слова о беде по разряду сообщения; пустая строка — «прогон об этом не судит».
+     */
+    public static function phpWord(int $severity): string
+    {
+        return self::PHP_WORDS[$severity] ?? '';
+    }
+
+    /**
+     * Место находки: путь от корня приложения и номер строки — так его видно в записке.
+     * Сказанное вне приложения остаётся полным путём: угадывать в нём корень нечего.
+     */
+    public static function phpPlace(string $file, int $line): string
+    {
+        if ($file === '') {
+            return 'строка ' . $line;
+        }
+
+        $root = dirname(__DIR__, 2) . DIRECTORY_SEPARATOR;
+
+        if (str_starts_with($file, $root)) {
+            $file = substr($file, strlen($root));
+        }
+
+        return $file . ':' . $line;
+    }
+
+    /**
+     * Закрывает счёт предупреждений: раздел отчёта собирается один раз, сколько бы раз ни
+     * спросили итоги, и всегда последним — беду видно после работы.
+     */
+    private function closePhp(): void
+    {
+        if ($this->phpClosed || !$this->phpWatched) {
+            $this->phpClosed = true;
+
+            return;
+        }
+
+        $this->phpClosed = true;
+        $group = $this->group;
+        $this->group = self::PHP_GROUP;
+
+        if ($this->php === []) {
+            // Пустой раздел читается как «проверок не было»: сказано словом, а не молчанием.
+            $this->record('Предупреждений PHP нет', true, 'нет', 'нет');
+        } else {
+            foreach ($this->php as $said) {
+                $this->fail($said['word'] . ': ' . $said['place'], $said['message']);
+            }
+        }
+
+        $this->group = $group;
     }
 
     // ─── Проверки ────────────────────────────────────────────────────────────────
@@ -126,6 +269,8 @@ final class CheckRunner
      */
     public function results(): array
     {
+        $this->closePhp();
+
         return $this->results;
     }
 
@@ -137,6 +282,8 @@ final class CheckRunner
      */
     public function grouped(): array
     {
+        $this->closePhp();
+
         $groups = [];
 
         foreach ($this->results as $result) {
@@ -162,6 +309,8 @@ final class CheckRunner
      */
     public function summary(): array
     {
+        $this->closePhp();
+
         $passed = 0;
         $failed = 0;
         $skipped = 0;
