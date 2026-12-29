@@ -389,7 +389,10 @@ final class UserAdminChecks
             'Администрирование' => 0, 'Техобслуживание' => 0, 'ПросмотрЧужой' => 0,
             'ИзменениеЧужой' => 0, 'АдминистрированиеЧужой' => 0, 'ПарольЗадан' => false,
         ]], '<i>злое слово</i>', ['<i>ошибка</i>'], ['Фамилия' => 'Никто', 'Имя' => 'Никто'], $address, true);
-        $runner->assertTrue(str_contains($escaped, '<td>&lt;b&gt;Фамилия&lt;/b&gt;</td>'), 'Строка человека уезжает экранированной');
+        // Клетка фамилии у снятого с учёта носит класс (решение 133): до конца тега её содержимое
+        // не дотягивается. Сверяется то, за чем случай и следит, — что значение уехало
+        // экранированным (а что разметки в нём не осталось, сказано следующей строкой).
+        $runner->assertTrue(str_contains($escaped, '&lt;b&gt;Фамилия&lt;/b&gt;</td>'), 'Строка человека уезжает экранированной');
         $runner->assertTrue(str_contains($escaped, '&lt;i&gt;злое слово&lt;/i&gt;'), 'И слово — тоже');
         $runner->assertTrue(str_contains($escaped, '&lt;i&gt;ошибка&lt;/i&gt;'), 'И отказ — тоже');
         $runner->assertTrue(!str_contains($escaped, '<i>злое слово</i>'), 'Разметки в слове не остаётся');
@@ -1197,8 +1200,8 @@ final class UserAdminChecks
             self::attempt($runner, 'Заведение человека', static function () use ($runner, $pdo, $group): void {
                 self::added($runner, $pdo, $group);
             });
-            self::attempt($runner, 'Строки группы', static function () use ($runner, $pdo, $group): void {
-                self::listed($runner, $pdo, $group);
+            self::attempt($runner, 'Строки группы', static function () use ($runner, $pdo, $group, $genitive): void {
+                self::listed($runner, $pdo, $group, $genitive);
             });
             self::attempt($runner, 'Порядок списка', static function () use ($runner, $pdo, $group): void {
                 self::ordered($runner, $pdo, $group);
@@ -1304,8 +1307,12 @@ final class UserAdminChecks
      * статуса, почты и телефона в разметке нет вовсе (решение 128). Поэтому чтение сверяется шире
      * показа, а показ сторожит случай разметки — и тогда видно, что второго чтения «а теперь без
      * контактов» заводить не пришлось: сузился показ, а не запрос.
+     *
+     * Падеж группы приходит доводом: он прочитан из «Ирм» той же строки группы, к которой
+     * относятся выдуманные люди, и заголовок собирается из него (решение 133). Проверка падеж
+     * не выдумывает — иначе она стерегла бы себя, а не экран.
      */
-    private static function listed(CheckRunner $runner, PDO $pdo, string $group): void
+    private static function listed(CheckRunner $runner, PDO $pdo, string $group, string $genitive): void
     {
         $runner->group('Экран «Музыканты»: строки группы');
 
@@ -1384,6 +1391,14 @@ final class UserAdminChecks
             ['Фамилия' => self::SURNAME, 'Имя' => self::WITH_PASSWORD],
             true, // смотрит держатель «Техобслуживания»: столбец видит он один (решение 128)
         ) + ['csrf' => self::CSRF]);
+
+        // Заголовок — «Управление группой» плюс падеж из базы (решение 133), и на живой строке
+        // группы видно, что второго имени экран не придумывает: пустой «Ирм» оставляет одно слово,
+        // без висящего пробела на конце.
+        $runner->assertTrue(
+            str_contains($html, 'Управление группой' . ($genitive === '' ? '' : ' ' . $genitive)),
+            'Заголовок назван падежом группы из базы'
+        );
 
         $runner->assertTrue(str_contains($html, self::WITHOUT_PASSWORD), 'Строки группы попали на экран');
         // Дела строки ушли на карточку человека (решение 129): в списке от них не осталось ни
