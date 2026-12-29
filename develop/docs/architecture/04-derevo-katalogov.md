@@ -31,7 +31,7 @@
                              HealthController (диагностика `/_health`), TestsController, DayController (экран дня),
                              SumController (сумма за период: три вида), StatsController (экран
                              статистики: уровень, столбцы, клетки, итоги), LoginController (вход
-                             и выход), SettingsUsersController («Музыканты группы»: список, карточка человека
+                             и выход), SettingsUsersController («Управление группой»: список, карточка человека
                              и норма оплаты внизу — решение 110),
                              SettingsGroupsController («Группы»),
                              SettingsMaintenanceController («Техобслуживание»: переключатель базы),
@@ -81,7 +81,7 @@
       day/                   экран дня: show.php (день), calendar.php (месяц), edit.php (форма правки)
       sum/                   экран суммы: show.php (таблица, дни и часы, слова), diagram.php (картинка)
       statistics/            экран статистики: show.php (блоки столбцов, клетки, итоги)
-      settings/              users.php — «Музыканты группы» (норма оплаты внизу, решение 110),
+      settings/              users.php — «Управление группой» (норма оплаты внизу, решение 110),
                              card.php — карточка человека (старшие
                              права), groups.php — «Группы»,
                              maintenance.php — «Техобслуживание», params.php — «Параметры»
@@ -103,7 +103,7 @@
                              месяца, состояние дня, календарь в базе), GroupChecks, MetaChecks,
                              SettingsChecks, HealthChecks (диагностика: разметка, отказ соединения,
                              реквизиты базы, что ушло со страницы, живая база копии), AuthChecks
-                             (вход, права, сессия), UserAdminChecks («Музыканты группы»: разметка
+                             (вход, права, сессия), UserAdminChecks («Управление группой»: разметка
                              списка и раздела нормы — решение 110), GroupAdminChecks («Группы»),
                              GroupNormChecks (норма оплаты группы: правило нормы без базы и запись
                              нормы), MaintenanceChecks
