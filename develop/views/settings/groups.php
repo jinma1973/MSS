@@ -29,6 +29,9 @@
  * @var string|null $flash слово о прошлом действии
  * @var list<string> $errors
  * @var string $csrf
+ * @var string $groupTail хвост группы у адреса экрана (решение 87): общий экран группы в пути
+ *     не называет, и без хвоста заведение и правка вернули бы меню в свою группу. Пусто в своей
+ *     группе — тогда и адрес остаётся чистым
  */
 use App\Support\View\Format;
 ?>
@@ -49,7 +52,9 @@ use App\Support\View\Format;
 
 <h2>Завести группу</h2>
 
-<form method="post" action="<?= e(url('/settings/groups')) ?>">
+<?php // Хвост группы у адреса формы — тот же, что у ссылки меню (решение 87): ответ на действие
+      // возвращает на этот же экран, и без хвоста меню после сохранения уехало бы в свою группу ?>
+<form method="post" action="<?= e(url('/settings/groups') . ($groupTail ?? '')) ?>">
 <input name="_csrf" type="hidden" value="<?= e($csrf) ?>">
 <p>Русское имя <input name="add_russian" type="text" size="20">
 Латиница <input name="add_latin" type="text" size="20">
@@ -95,7 +100,7 @@ use App\Support\View\Format;
 <td><a href="<?= e($row['Сумма']) ?>">баллы за период</a>,
 <a href="<?= e($row['Статистика']) ?>">весь период</a></td>
 <td>
-<form id="<?= e($form) ?>" method="post" action="<?= e(url('/settings/groups')) ?>">
+<form id="<?= e($form) ?>" method="post" action="<?= e(url('/settings/groups') . ($groupTail ?? '')) ?>">
 <?php // Ключ группы — русское имя, и оно же правится выше; поэтому старое имя уезжает ?>
 <?php // отдельно: иначе правка не нашла бы строку. ?>
 <input name="_csrf" type="hidden" value="<?= e($csrf) ?>">

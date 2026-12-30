@@ -8,6 +8,7 @@
  *
  * @var \App\Support\Config\Config $config
  * @var array{ok: bool, error: string, version: string, tables: int, sql_mode: string, counts: array<string, int>} $db
+ * @var string $groupTail хвост группы из адреса: экран общий, группу ему несёт точка входа
  */
 
 // Каталог настроек и базовый путь берутся у самих настроек и у помощника адресов, а не
@@ -66,4 +67,6 @@ $outside = $docRoot !== false && $cfgDir !== false
 
 <p class="note">Проверка маршрута: <a href="<?= e(url('/_ping')) ?>"><?= e(url('/_ping')) ?></a></p>
 
-<p class="note">Проверки формулы: <a href="<?= e(url('/_tests')) ?>"><?= e(url('/_tests')) ?></a></p>
+<?php // Хвост группы несёт и эта ссылка: «Проверки» — такой же общий экран, и переход
+// на них с этой страницы группа потерялся бы (§5, решение 87). ?>
+<p class="note">Проверки формулы: <a href="<?= e(url('/_tests') . ($groupTail ?? '')) ?>"><?= e(url('/_tests')) ?></a></p>

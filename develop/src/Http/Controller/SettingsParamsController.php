@@ -13,6 +13,7 @@ use App\Support\Config\Settings;
 use App\Support\Date\DateText;
 use App\Support\Security\Csrf;
 use App\Support\Session\Flash;
+use App\Support\View\Menu;
 use App\Support\View\View;
 use DateTimeImmutable;
 use PDOException;
@@ -252,13 +253,13 @@ final class SettingsParamsController
             error_log(sprintf('[suzm] запись настроек: %s %s', $e->getCode(), $e->getMessage()));
 
             Flash::put(self::REFUSED);
-            self::redirect(self::ADDRESS);
+            $this->redirect(self::ADDRESS);
 
             return;
         }
 
         Flash::put(self::word($settings, $plan['change'], $plan['remove']));
-        self::redirect(self::ADDRESS);
+        $this->redirect(self::ADDRESS);
     }
 
     /**
@@ -610,9 +611,15 @@ final class SettingsParamsController
 
     /**
      * Ответ на действие — перенаправление (303): кнопка «обновить» не повторяет запись.
+     *
+     * Адрес ответа — тот же экран плюс хвост группы (`Menu::sharedTail`), и правило у хвоста то же,
+     * что у ссылки меню: общий экран группы в пути не называет, и без хвоста человек после сохранения
+     * вернулся бы в свою группу (решение 87). Берётся он из общих значений вида — тех же, из которых
+     * его взяла форма: посчитанный здесь второй раз, он мог бы разойтись с адресом формы, и ответ ушёл
+     * бы не туда, откуда запрос пришёл.
      */
-    private static function redirect(string $address): void
+    private function redirect(string $address): void
     {
-        header('Location: ' . url($address), true, 303);
+        header('Location: ' . url($address . Menu::sharedTail($this->view)), true, 303);
     }
 }

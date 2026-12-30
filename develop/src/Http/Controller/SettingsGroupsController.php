@@ -13,6 +13,7 @@ use App\Support\Config\Config;
 use App\Support\Date\DateText;
 use App\Support\Security\Csrf;
 use App\Support\Session\Flash;
+use App\Support\View\Menu;
 use App\Support\View\View;
 use PDOException;
 
@@ -145,7 +146,7 @@ final class SettingsGroupsController
         }
 
         Flash::put($word);
-        self::redirect('/settings/groups');
+        $this->redirect('/settings/groups');
     }
 
     /**
@@ -320,9 +321,15 @@ final class SettingsGroupsController
 
     /**
      * Ответ на действие — перенаправление (303): кнопка «обновить» не повторяет запись.
+     *
+     * Адрес ответа — тот же экран плюс хвост группы (`Menu::sharedTail`), и правило у хвоста то же,
+     * что у ссылки меню: общий экран группы в пути не называет, и без хвоста человек после сохранения
+     * вернулся бы в свою группу (решение 87). Берётся он из общих значений вида — тех же, из которых
+     * его взяла форма: посчитанный здесь второй раз, он мог бы разойтись с адресом формы, и ответ ушёл
+     * бы не туда, откуда запрос пришёл.
      */
-    private static function redirect(string $address): void
+    private function redirect(string $address): void
     {
-        header('Location: ' . url($address), true, 303);
+        header('Location: ' . url($address . Menu::sharedTail($this->view)), true, 303);
     }
 }

@@ -26,6 +26,9 @@
  * @var string|null $flash слово о прошлом действии
  * @var list<string> $errors
  * @var string $csrf
+ * @var string $groupTail хвост группы у адреса экрана (решение 87): общий экран группы в пути
+ *     не называет, и без хвоста переключение вернуло бы меню в свою группу. Пусто в своей группе —
+ *     тогда и адрес остаётся чистым
  */
 ?>
 <p><span class="h"><?= e($title) ?></span></p>
@@ -42,7 +45,9 @@
 
 <p>Сейчас: <?= $closed ? '<b>закрыта на техобслуживание</b>' : '<b>открыта</b>' ?>.</p>
 
-<form method="post" action="<?= e(url('/settings/maintenance')) ?>">
+<?php // Хвост группы у адреса формы — тот же, что у ссылки меню (решение 87): ответ на действие
+      // возвращает на этот же экран, и без хвоста меню после переключения уехало бы в свою группу ?>
+<form method="post" action="<?= e(url('/settings/maintenance') . ($groupTail ?? '')) ?>">
 <input name="_csrf" type="hidden" value="<?= e($csrf) ?>">
 <p><?php if ($closed): ?>
 <button type="submit" name="action" value="open">Открыть базу</button>
