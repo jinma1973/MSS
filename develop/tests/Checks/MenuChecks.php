@@ -262,13 +262,37 @@ final class MenuChecks
             'в чужой группе «Календарь работы» ведёт в день чужой группы'
         );
 
+        // Текущий пункт печатается словами (решение 102), и на этой странице текущий — «Группы»:
+        // её собственный пункт не ссылка, а слово, и хвоста на нём поэтому не видно. Правило про
+        // хвост от этого не отменяется — оно видно на четырёх остальных, — а «Группы» ссылкой
+        // с хвостом проверяются сразу ниже, на странице, где текущие не они.
         foreach (self::commonScreens('?group=' . self::OTHER_LATIN) as $label => $address) {
             $runner->assertSame(
-                '<a href="' . self::address($address) . '">' . $label . '</a>',
+                $label === Menu::GROUPS
+                    ? '<span class="menu_active">' . $label . '</span>'
+                    : '<a href="' . self::address($address) . '">' . $label . '</a>',
                 self::byLabel($stranger, $label),
-                'общий экран несёт в адресе латиницу чужой группы: ' . $label
+                'общий пункт в чужой группе: ' . $label
             );
         }
+
+        // А сам хвост у «Групп» — когда страница не они: тогда этот пункт ссылка. Ставит его
+        // каркас всем пяти общим пунктам одинаково, и от страницы зависит только то, какой из них
+        // напечатан словом.
+        $onTests = self::items(self::render(self::stranger(), self::screen([
+            'pageGroup' => self::OTHER_GROUP,
+            'pageLatin' => self::OTHER_LATIN,
+            'currentMenu' => Menu::TESTS,
+            'sumUrl' => '/sum/' . self::OTHER_LATIN,
+            'calendarUrl' => '/day/' . self::OTHER_LATIN . '/' . self::DAY,
+            'statsUrl' => '/statistics/' . self::OTHER_LATIN . '/' . self::DAY . '?level=' . self::LEVEL_YEARS,
+            'groupTail' => '?group=' . self::OTHER_LATIN,
+        ])));
+        $runner->assertSame(
+            '<a href="' . self::address('/settings/groups?group=' . self::OTHER_LATIN) . '">Группы</a>',
+            self::byLabel($onTests, Menu::GROUPS),
+            'на чужой странице «Проверки» пункт «Группы» — ссылка с хвостом'
+        );
 
         // Само правило живёт в одном месте — `Menu::tail` (§11), и проверяется оно здесь на нём же:
         // каркас получает хвост готовым, и каким он его получит, решает это правило. Хвоста нет
