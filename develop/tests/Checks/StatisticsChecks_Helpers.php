@@ -273,6 +273,13 @@ trait StatisticsChecks_Helpers
      *              'correctionDays': int} $matrix
      * @param array{'Фамилия': string, 'Имя': string, 'Группа': string}|null $viewer — null значит
      *        «взяли умолчание»: Иванов из test_group
+     * @param array{'Инструмент': string, 'Instrument': string, 'Ирм': string,
+     *              'НормаОплаты': float|null}|null $group группа экрана — null значит выдуманная,
+     *        test_group
+     *
+     * Группа здесь довод, а не умолчание: режим открывается только тому, кто смотрит **свою**
+     * группу, а группу экрана сравнивает со своей группой смотрящего; без неё живой случай
+     * на копии сравнивал бы свою группу с выдуманной и режим молча выключался бы.
      *
      * @return array<string, mixed>
      */
@@ -280,9 +287,21 @@ trait StatisticsChecks_Helpers
         array $matrix,
         string $date,
         ?array $viewer = null,
-        int $columns = 5
+        int $columns = 5,
+        ?array $group = null
     ): array {
-        return self::screen($matrix, $date, $columns, null, null, 6, 16, 3, $viewer ?? self::viewer(), true);
+        return self::screen(
+            $matrix,
+            $date,
+            $columns,
+            $group,
+            null,
+            6,
+            16,
+            3,
+            $viewer ?? self::viewer(),
+            true
+        );
     }
 
     // ─── Помощники для чтения ответа экрана ──────────────────────────────────────────────────
@@ -577,6 +596,27 @@ trait StatisticsChecks_Helpers
             'purple' => $purple,
             'color' => $purple ? '' : self::colour($points, $limit),
         ];
+    }
+
+    /**
+     * Пометки и цвета клеток — без напечатанного числа.
+     *
+     * Число в клетке проверяется текстом отдельно, а случай про шкалу говорит о цвете: сравнивать
+     * клетку целиком значило бы требовать от случая ещё и числа, которого он не называет.
+     *
+     * @param list<array{'text': string, 'purple': bool, 'color': string}> $cells
+     *
+     * @return list<array{'purple': bool, 'color': string}>
+     */
+    private static function marksOf(array $cells): array
+    {
+        return array_map(
+            static fn (array $cell): array => [
+                'purple' => (bool) $cell['purple'],
+                'color' => (string) $cell['color'],
+            ],
+            $cells
+        );
     }
 
     /**

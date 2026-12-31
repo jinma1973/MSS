@@ -971,7 +971,7 @@ final class StatisticsChecks
                 self::cell(false, 0.0, self::LIMIT_DAYS),
                 self::cell(false, 3.0, self::LIMIT_DAYS),
             ],
-            $handful['rows'][0]['blocks'][0]['cells'],
+            self::marksOf($handful['rows'][0]['blocks'][0]['cells']),
             'ноль разности — серый цвет шкалы: оба в этот день не работали, но это «работали одинаково»'
         );
         $runner->assertSame(
@@ -979,7 +979,7 @@ final class StatisticsChecks
                 self::cell(false, -1.0, self::LIMIT_DAYS),
                 self::cell(false, 1.0, self::LIMIT_DAYS),
             ],
-            $handful['rows'][1]['blocks'][0]['cells'],
+            self::marksOf($handful['rows'][1]['blocks'][0]['cells']),
             'минус разности («я заработал больше») красится красной стороной шкалы, а не гаснет'
         );
         $runner->assertSame(
@@ -1404,7 +1404,8 @@ final class StatisticsChecks
             $matrix,
             $month,
             self::viewer($instrument, (string) $mine['Фамилия'], (string) $mine['Имя']),
-            self::COLUMNS
+            self::COLUMNS,
+            self::screenGroup($group)
         );
         $others = [];
 
@@ -1431,7 +1432,16 @@ final class StatisticsChecks
         $compareDates = self::shownDates($compareData);
 
         foreach ($shownOthers as $index => $row) {
-            $other = $others[$index];
+            $other = $others[$index] ?? null;
+
+            // Лишняя строка на экране — это уже сказано случаем выше; здесь о ней говорится
+            // ещё раз, потому что разности считать не с чем, а молча пропустить её нельзя.
+            if ($other === null) {
+                $problems[] = 'на экране лишняя строка: ' . $row['Фамилия'] . ' ' . $row['Имя'];
+
+                continue;
+            }
+
             $cell = 0;
 
             foreach ($row['blocks'] as $block) {
