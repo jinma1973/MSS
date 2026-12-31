@@ -80,6 +80,7 @@ final class StatisticsChecks
         self::tableNumbers($runner);
         self::levelViews($runner);
         self::markup($runner);
+        self::compareMode($runner);
 
         $runner->group('Экран статистики в базе');
 
@@ -233,9 +234,19 @@ final class StatisticsChecks
             'пометка говорит про строки со статусом «ОК», а не про ноль баллов'
         );
         $runner->assertSame(
-            self::cell(false, 0.0, self::LIMIT_DAYS, true),
+            self::cell(false, 0.0, self::LIMIT_DAYS),
             StatsCell::of(0.0, 0, self::LIMIT_DAYS, true),
             'в режиме сравнения фиолетовых клеток нет: там ноль значит «работали одинаково»'
+        );
+        $runner->assertSame(
+            'e0e0e0',
+            StatsCell::of(0.0, 0, self::LIMIT_DAYS, true)['color'],
+            'и цвет у такой клетки есть: ноль разности — серый цвет той же шкалы, а не пустая клетка'
+        );
+        $runner->assertSame(
+            'efd1d1',
+            StatsCell::of(-8.0, 0, self::LIMIT_MONTHS_YEARS, true)['color'],
+            'разность в минус («я заработал больше») уходит в красную сторону так же, как баллы'
         );
         $runner->assertSame(
             false,
@@ -801,6 +812,337 @@ final class StatisticsChecks
         $runner->assertSame(1, substr_count($escaped, '<table'), 'из одного блока сводной подтаблицы нет: она нужна от двух');
     }
 
+    // ─── Режим сравнения ────────────────────────────────────────────────────────────────────
+
+    /**
+     * Режим сравнения собран показом по правилам v2 (решение 94, show_statistics.php): признак
+     * `?compare` в адресе, открывается только смотрящему своей же группы и только когда у него
+     * в этой группе есть своя строка («Учёт = 1»). В таблице тогда нет строки смотрящего,
+     * в чужих клетках — разность «другой минус мой», пометок нет вовсе, а признак едет
+     * по всем адресам экрана.
+     *
+     * Здесь же видно, почему цвета в сравнении не гаснут: ноль разности — это число («работали
+     * одинаково»), и оно красится так же, как баллы. Гаснут только фиолетовые пометки.
+     */
+    private static function compareMode(CheckRunner $runner): void
+    {
+        $runner->group('Статистика: режим сравнения');
+
+        $days = self::days(10);
+        $matrix = self::matrix(StatsRepository::LEVEL_DAYS, $days, self::people($days));
+        $dates = [];
+
+        foreach ($days as $period) {
+            $dates[] = (string) $period['key'];
+        }
+
+        // ── Обычный показ: о режиме говорит только ссылка «включить» ──
+        $plain = self::screen($matrix, self::DAY, self::COLUMNS, null, null, 6, 16, 3, self::viewer());
+
+        $runner->assertSame(false, $plain['compare'], 'без признака в адресе режим не включается');
+        $runner->assertSame(null, $plain['compareExit'], 'вне режима и ссылки «выйти» нет');
+        $runner->assertSame(
+            ['href' => self::levelHref(self::DAY, 1, true), 'text' => 'Включить режим сравнения'],
+            $plain['compareEnter'],
+            'вне режима стоит ссылка «Включить режим сравнения»: тот же день и уровень, с признаком'
+        );
+        $runner->assertSame(
+            3,
+            count(self::rowsOf($plain)),
+            'вне режима строка смотрящего на месте: убирает её одно сравнение'
+        );
+        $runner->assertSame(
+            'Статистика работы группы Икс за октябрь 2026 г.',
+            $plain['title'],
+            'вне режима приписки к заголовку нет'
+        );
+
+        // ── Режим: своя группа, своя строка ──
+        $data = self::compared($matrix, self::DAY, null, self::COLUMNS);
+        $rows = self::rowsOf($data);
+
+        $runner->assertSame(true, $data['compare'], 'своя группа и своя строка — режим открыт');
+        $runner->assertSame(
+            'Статистика работы группы Икс за октябрь 2026 г. (Режим сравнения)',
+            $data['title'],
+            'заголовок режима — слова v2: приписка « (Режим сравнения)»'
+        );
+        $runner->assertSame(
+            'В этом режиме отображается разность между баллами других музыкантов группы и вашими баллами',
+            $data['compareNote'],
+            'пояснение над таблицей — слова v2: без него разность в клетке читается как баллы'
+        );
+        $runner->assertSame(
+            ['href' => self::levelHref(self::DAY, 1), 'text' => 'Выйти из режима сравнения'],
+            $data['compareExit'],
+            'в режиме стоит ссылка «Выйти из режима сравнения»: тот же день и уровень, уже без признака'
+        );
+        $runner->assertSame(null, $data['compareEnter'], 'в режиме «включить» не предлагается: он уже включён');
+        $runner->assertSame(
+            ['Петров Илья', 'Сидоров Анна'],
+            self::namesOf($rows),
+            'из таблицы уходит ровно строка смотрящего: остаются все, и ни дня не работавший Петров тоже'
+        );
+
+        // ── Числа: разность «другой минус мой», цвет по разности, пометок нет ──
+        // Смотрящий — Иванов: его баллы (период + 1) / 8, у Петрова вдвое больше, у Сидорова втрое.
+        $who = ['Петров' => 1, 'Сидоров' => 2];
+        $problems = [];
+
+        foreach ($rows as $row) {
+            $person = $who[(string) $row['Фамилия']] ?? -1;
+            $cell = 0;
+            $total = 0.0;
+
+            foreach ($row['blocks'] as $block) {
+                $partial = 0.0;
+
+                foreach ($block['cells'] as $shown) {
+                    $date = $dates[$cell] ?? '';
+                    $diff = self::samplePoints($person, $cell) - self::samplePoints(0, $cell);
+                    $total += $diff;
+                    $partial += $diff;
+
+                    if ($shown['text'] !== self::pointsText($diff)) {
+                        $problems[] = $row['Фамилия'] . ' ' . $date . ': «' . $shown['text']
+                            . '», а разность — «' . self::pointsText($diff) . '»';
+                    }
+
+                    if ($shown['purple']) {
+                        $problems[] = $row['Фамилия'] . ' ' . $date
+                            . ': в режиме сравнения клетка помечена фиолетовым';
+                    }
+
+                    if ($shown['color'] !== self::colour($diff, self::LIMIT_DAYS)) {
+                        $problems[] = $row['Фамилия'] . ' ' . $date . ': цвет #' . $shown['color']
+                            . ' вместо #' . self::colour($diff, self::LIMIT_DAYS);
+                    }
+
+                    $cell++;
+                }
+
+                if ($block['blockTotal'] !== self::pointsText($partial)) {
+                    $problems[] = $row['Фамилия'] . ': частичный итог «' . $block['blockTotal']
+                        . '», а сумма разностей — «' . self::pointsText($partial) . '»';
+                }
+
+                if ($block['blockPurple']) {
+                    $problems[] = $row['Фамилия'] . ': в режиме сравнения итог помечен фиолетовым';
+                }
+            }
+
+            if ($row['total'] !== self::pointsText($total)) {
+                $problems[] = $row['Фамилия'] . ': итог «' . $row['total'] . '», а сумма разностей — «'
+                    . self::pointsText($total) . '»';
+            }
+        }
+
+        $runner->assertSame(
+            [],
+            $problems,
+            'в сравнении — разности, их суммы и цвета по разностям; пометок нет вовсе'
+        );
+
+        // ── Ноль и минус разности: шкала та же, что у баллов ──
+        $twoDays = self::days(2);
+        $handful = self::compared(self::matrix(StatsRepository::LEVEL_DAYS, $twoDays, [
+            [
+                'Фамилия' => 'Иванов', 'Имя' => 'Пётр',
+                'Баллы' => ['2026-10-01' => 1.0, '2026-10-02' => 0.0],
+                'РабочихСтрок' => ['2026-10-01' => 1, '2026-10-02' => 0],
+                'Корректировка' => 0.0,
+            ],
+            [
+                'Фамилия' => 'Петров', 'Имя' => 'Илья',
+                'Баллы' => ['2026-10-01' => 1.0, '2026-10-02' => 3.0],
+                'РабочихСтрок' => ['2026-10-01' => 0, '2026-10-02' => 1],
+                'Корректировка' => 0.0,
+            ],
+            [
+                'Фамилия' => 'Сидоров', 'Имя' => 'Анна',
+                'Баллы' => ['2026-10-01' => 0.0, '2026-10-02' => 1.0],
+                'РабочихСтрок' => ['2026-10-01' => 0, '2026-10-02' => 0],
+                'Корректировка' => 0.0,
+            ],
+        ]), self::DAY);
+
+        $runner->assertSame(
+            [
+                self::cell(false, 0.0, self::LIMIT_DAYS),
+                self::cell(false, 3.0, self::LIMIT_DAYS),
+            ],
+            $handful['rows'][0]['blocks'][0]['cells'],
+            'ноль разности — серый цвет шкалы: оба в этот день не работали, но это «работали одинаково»'
+        );
+        $runner->assertSame(
+            [
+                self::cell(false, -1.0, self::LIMIT_DAYS),
+                self::cell(false, 1.0, self::LIMIT_DAYS),
+            ],
+            $handful['rows'][1]['blocks'][0]['cells'],
+            'минус разности («я заработал больше») красится красной стороной шкалы, а не гаснет'
+        );
+        $runner->assertSame(
+            self::pointsText(-1.0),
+            $handful['rows'][1]['blocks'][0]['cells'][0]['text'],
+            'минус разности печатается тем же знаком, что и минус баллов'
+        );
+
+        // ── Стражи входа: чужая группа, нет своей строки, нет смотрящего ──
+        $foreign = self::compared($matrix, self::DAY, self::viewer('чужая_группа'), self::COLUMNS);
+
+        $runner->assertSame(false, $foreign['compare'], 'чужая группа: режим молча выключается — своей строки в ней нет');
+        $runner->assertSame(null, $foreign['compareEnter'], 'чужая группа: и «включить» не предлагается');
+        $runner->assertSame(null, $foreign['compareExit'], 'чужая группа: «выйти» тоже неоткуда');
+        $runner->assertSame(3, count(self::rowsOf($foreign)), 'чужая группа: таблица как обычно, все строки на месте');
+        $runner->assertSame(
+            'Статистика работы группы Икс за октябрь 2026 г.',
+            $foreign['title'],
+            'чужая группа: и приписки в заголовке нет'
+        );
+
+        $stranger = self::compared(
+            $matrix,
+            self::DAY,
+            self::viewer('test_group', 'Неизвестный', 'Некто'),
+            self::COLUMNS
+        );
+
+        $runner->assertSame(false, $stranger['compare'], 'нет своей строки в группе — режим не открывается');
+        $runner->assertSame(null, $stranger['compareEnter'], 'нет своей строки: и ссылки на включение нет');
+        $runner->assertSame(3, count(self::rowsOf($stranger)), 'нет своей строки: таблица и не думает ничего убирать');
+
+        $anon = self::screen($matrix, self::DAY, self::COLUMNS, null, null, 6, 16, 3, null, true);
+
+        $runner->assertSame(false, $anon['compare'], 'без смотрящего режим не открывается: сравнивать некому');
+        $runner->assertSame(null, $anon['compareEnter'], 'без смотрящего и ссылки нет');
+        $runner->assertSame(3, count(self::rowsOf($anon)), 'без смотрящего никто и не уходит из таблицы');
+
+        // ── В группе один человек: строка уходит, но это не «Нет данных» ──
+        $alone = self::compared(
+            self::matrix(StatsRepository::LEVEL_DAYS, $twoDays, [self::people($twoDays)[0]]),
+            self::DAY
+        );
+
+        $runner->assertSame([], self::rowsOf($alone), 'сравнивать не с кем: своя строка уходит, и строк не остаётся');
+        $runner->assertSame(false, $alone['empty'], 'но это не «Нет данных»: группа работала, просто в ней один человек');
+        $runner->assertSame(true, $alone['compare'], 'режим и здесь включён: он про «сравнивать не с кем», а не про отказ');
+
+        // ── Признак едет по всем адресам экрана — кроме ссылки на экран дня ──
+        $runner->assertSame(
+            self::levelHref('2026-09-01', 1, true),
+            self::cornerOf($data)['prev'],
+            'стрелка назад признак несёт: режим — это адрес, а не состояние где-то ещё'
+        );
+        $runner->assertSame(
+            self::levelHref('2026-11-01', 1, true),
+            self::cornerOf($data)['next'],
+            'и стрелка вперёд тоже'
+        );
+        $runner->assertSame(
+            self::levelHref(self::DAY, 2, true),
+            (self::higherOf($data) ?? [])['href'] ?? null,
+            'дорога наверх признак сохраняет: уровень меняется, а режим нет'
+        );
+        $runner->assertSame(
+            self::url('/day/test_group/2026-10-01'),
+            self::columnHref($data, 0, 0),
+            'ссылка на экран дня признака не несёт: тот экран про день, а не про сравнение'
+        );
+        $runner->assertTrue(
+            !str_contains(self::columnHref($data, 0, 0), 'compare'),
+            'и признака в ней нет ни в каком виде'
+        );
+
+        $monthsView = self::compared(
+            self::matrix(StatsRepository::LEVEL_MONTHS, self::months(3), self::people(self::months(3))),
+            self::DAY,
+            null,
+            2
+        );
+
+        $runner->assertSame(
+            self::levelHref('2026-01-01', 1, true),
+            self::columnHref($monthsView, 0, 0),
+            'столбец месяца признак несёт: с месяцев на дни того же месяца режим переезжает'
+        );
+        $runner->assertSame(
+            self::levelHref(self::DAY, 3, true),
+            (self::higherOf($monthsView) ?? [])['href'] ?? null,
+            'и дорога наверх на этом уровне тоже'
+        );
+
+        // ── Разметка: слова режима над таблицей, пометок в таблице нет ──
+        $html = self::flatten(self::render($data));
+
+        $runner->assertTrue(
+            str_contains($html, '<p>' . (string) $data['compareNote'] . '</p>'),
+            'пояснение режима стоит над таблицей, сразу под заголовком'
+        );
+        $runner->assertTrue(
+            str_contains(
+                $html,
+                '<p><a href="' . self::escaped((string) $data['compareExit']['href'])
+                . '">Выйти из режима сравнения</a></p>'
+            ),
+            'ссылка «выйти» ведёт на тот же экран без признака'
+        );
+        $runner->assertTrue(!str_contains($html, 'Включить режим сравнения'), 'в режиме «включить» не предлагается');
+        $runner->assertTrue(!str_contains($html, 'points_ill'), 'в режиме сравнения нет ни одной фиолетовой клетки');
+        $runner->assertTrue(
+            str_contains($html, '<span class="h">' . (string) $data['title'] . '</span>'),
+            'и приписка режима стоит в заголовке'
+        );
+
+        $plainHtml = self::flatten(self::render($plain));
+
+        $runner->assertTrue(
+            str_contains(
+                $plainHtml,
+                '<p><a href="' . self::escaped(self::levelHref(self::DAY, 1, true))
+                . '">Включить режим сравнения</a></p>'
+            ),
+            'вне режима ссылка «включить» стоит над таблицей и несёт признак'
+        );
+        $runner->assertTrue(
+            !str_contains($plainHtml, (string) $data['compareNote']),
+            'вне режима пояснения нет: числа там — баллы, а не разности'
+        );
+        $runner->assertTrue(
+            str_contains($plainHtml, 'points_ill'),
+            'вне режима пометки на месте: у Петрова фиолетовых клеток десять'
+        );
+
+        $noData = self::flatten(self::render(self::screen(
+            self::matrix(StatsRepository::LEVEL_DAYS, [], []),
+            self::DAY,
+            self::COLUMNS,
+            null,
+            null,
+            6,
+            16,
+            3,
+            self::viewer(),
+            true
+        )));
+
+        $runner->assertTrue(
+            !str_contains($noData, 'режим сравнения'),
+            'группа без дней: ссылок сравнения нет — в v2 они тоже стояли внутри ветки с днями'
+        );
+    }
+
+    /**
+     * Адрес так, как он стоит в разметке: амперсанд экранирован шаблоном (`e()`).
+     *
+     * Своим правилом, а не вызовом шаблонного помощника: проверка не должна зависеть от того,
+     * что́ загружено у неё в окружении — она читает разметку, а не повторяет вид.
+     */
+    private static function escaped(string $href): string
+    {
+        return str_replace('&', '&amp;', $href);
+    }
+
     // ─── Копия базы ──────────────────────────────────────────────────────────────────────────
 
     /**
@@ -1049,6 +1391,78 @@ final class StatisticsChecks
         $runner->assertTrue(
             str_contains($html, '/statistics/' . (string) $group['Instrument'] . '/'),
             'разметка из базы: дороги ведут в статистику той же группы'
+        );
+
+        // ── Режим сравнения на настоящих числах: своя строка уходит, в чужих клетках — разность ──
+        $mine = $matrix['rows'][0] ?? null;
+
+        if ($mine === null) {
+            return;
+        }
+
+        $compareData = self::compared(
+            $matrix,
+            $month,
+            self::viewer($instrument, (string) $mine['Фамилия'], (string) $mine['Имя']),
+            self::COLUMNS
+        );
+        $others = [];
+
+        foreach ($matrix['rows'] as $index => $row) {
+            if ($index > 0) {
+                $others[] = $row;
+            }
+        }
+
+        $shownOthers = self::rowsOf($compareData);
+
+        $runner->assertSame(
+            true,
+            $compareData['compare'],
+            'режим сравнения из базы: смотрящий своей группы и своей строки — режим открыт'
+        );
+        $runner->assertSame(
+            self::namesOf($others),
+            self::namesOf($shownOthers),
+            'режим сравнения из базы: строка смотрящего убрана, остальные на месте'
+        );
+
+        $problems = [];
+        $compareDates = self::shownDates($compareData);
+
+        foreach ($shownOthers as $index => $row) {
+            $other = $others[$index];
+            $cell = 0;
+
+            foreach ($row['blocks'] as $block) {
+                foreach ($block['cells'] as $shownCell) {
+                    $date = $compareDates[$cell] ?? '';
+                    $diff = (float) ($other['Баллы'][$date] ?? 0.0) - (float) ($mine['Баллы'][$date] ?? 0.0);
+
+                    if ($shownCell['text'] !== self::pointsText($diff)) {
+                        $problems[] = $row['Фамилия'] . ' ' . $date . ': «' . $shownCell['text']
+                            . '», а по сырым баллам разность — «' . self::pointsText($diff) . '»';
+                    }
+
+                    if ($shownCell['purple']) {
+                        $problems[] = $row['Фамилия'] . ' ' . $date
+                            . ': в режиме сравнения клетка помечена фиолетовым';
+                    }
+
+                    if ($shownCell['color'] !== self::colour($diff, self::LIMIT_DAYS)) {
+                        $problems[] = $row['Фамилия'] . ' ' . $date . ': цвет #' . $shownCell['color']
+                            . ' вместо #' . self::colour($diff, self::LIMIT_DAYS);
+                    }
+
+                    $cell++;
+                }
+            }
+        }
+
+        $runner->assertSame(
+            [],
+            self::first($problems),
+            'режим сравнения из базы: числа — разность с баллами смотрящего, цвет — по разности'
         );
     }
 

@@ -194,6 +194,9 @@ trait StatisticsChecks_Helpers
      * дней=6 и месяцев=16, знаков у баллов=3, границы учёта из константы BOUNDS). Для базы —
      * параметры передаются из database().
      *
+     * Смотрящий и просьба о режиме сравнения — последние два довода, как у самого screenData:
+     * без них экран — обычный показ, которому о смотрящем знать нечего.
+     *
      * Знаки у баллов — умолчание настройки display.precision (§16). Число стоит значением
      * по умолчанию, а не константой: у trait констант нет, а настройку проверка не читает —
      * экрану она уходит этим самым числом, как на самой странице.
@@ -207,6 +210,8 @@ trait StatisticsChecks_Helpers
      *              'НормаОплаты': float|null}|null $group
      * @param array{'ПерваяДата': string|null, 'ПоследняяДата': string|null}|null $bounds
      * @param int $precision знаки после запятой у баллов на экране: умолчание настройки §16
+     * @param array{'Фамилия': string, 'Имя': string, 'Группа': string}|null $viewer смотрящий
+     * @param bool $compare просили ли режим в адресе (`?compare`)
      *
      * @return array<string, mixed>
      */
@@ -218,7 +223,9 @@ trait StatisticsChecks_Helpers
         ?array $bounds = null,
         int $daysLimit = 6,
         int $monthsYearsLimit = 16,
-        int $precision = 3
+        int $precision = 3,
+        ?array $viewer = null,
+        bool $compare = false
     ): array {
         $group = $group ?? [
             'Инструмент' => 'test_group',
@@ -236,8 +243,46 @@ trait StatisticsChecks_Helpers
             $columns,
             $daysLimit,
             $monthsYearsLimit,
-            $precision
+            $precision,
+            $viewer,
+            $compare
         );
+    }
+
+    /**
+     * Смотрящий в той записи, в какой его отдаёт точка входа: фамилия, имя и русское имя своей группы.
+     *
+     * @return array{'Фамилия': string, 'Имя': string, 'Группа': string}
+     */
+    private static function viewer(
+        string $group = 'test_group',
+        string $surname = 'Иванов',
+        string $name = 'Пётр'
+    ): array {
+        return ['Фамилия' => $surname, 'Имя' => $name, 'Группа' => $group];
+    }
+
+    /**
+     * Экран, открытый смотрящему этой группы в режиме сравнения: две последние настройки показа
+     * он и составляют — что видно смотрящему и что он просил в адресе.
+     *
+     * @param array{'level': int, 'periods': list<array{'key': string, 'start': string, 'end': string,
+     *              'label': string}>, 'rows': list<array{'Фамилия': string, 'Имя': string,
+     *              'Баллы': array<string, float>, 'РабочихСтрок': array<string, int>,
+     *              'Корректировка': float}>, 'from': string, 'to': string,
+     *              'correctionDays': int} $matrix
+     * @param array{'Фамилия': string, 'Имя': string, 'Группа': string}|null $viewer — null значит
+     *        «взяли умолчание»: Иванов из test_group
+     *
+     * @return array<string, mixed>
+     */
+    private static function compared(
+        array $matrix,
+        string $date,
+        ?array $viewer = null,
+        int $columns = 5
+    ): array {
+        return self::screen($matrix, $date, $columns, null, null, 6, 16, 3, $viewer ?? self::viewer(), true);
     }
 
     // ─── Помощники для чтения ответа экрана ──────────────────────────────────────────────────
@@ -322,8 +367,8 @@ trait StatisticsChecks_Helpers
      * @param array<string, mixed> $data
      * @return list<array{'Фамилия': string, 'Имя': string, 'total': string, 'totalColor': string,
      *                    'blocks': list<array{'cells': list<array{'text': string, 'purple': bool, 'color': string}>,
-     *                                         'blockTotal': string, 'blockColor': string}>,
-     *                    'totalWorking': int}>
+     *                                         'blockTotal': string, 'blockColor': string,
+     *                                         'blockPurple': bool}>}>
      */
     private static function rowsOf(array $data): array
     {
@@ -439,10 +484,13 @@ trait StatisticsChecks_Helpers
      *
      * Складывается тем же помощником, что и остальные адреса: базовый путь у статистики такой же,
      * как у экрана дня и суммы, — это вход среды, а не свойство уровня показа.
+     *
+     * Признак сравнения приписывается последним — так же, как его приписывает экран (`&compare`):
+     * проверка адреса должна повторять экран, а не догадываться о нём.
      */
-    private static function levelHref(string $date, int $level): string
+    private static function levelHref(string $date, int $level, bool $compare = false): string
     {
-        return self::url('/statistics/test_group/' . $date . '?level=' . $level);
+        return self::url('/statistics/test_group/' . $date . '?level=' . $level . ($compare ? '&compare' : ''));
     }
 
     /** Ширина разделителя между блоками: из ответа экрана.
@@ -514,13 +562,20 @@ trait StatisticsChecks_Helpers
         return 15;
     }
 
-    /** Ожидаемая клетка: пометка и цвет (текст добавляет rows()).
-     * @return array{'purple': bool, 'color': string} */
-    private static function cell(bool $purple, float $points, float $limit, bool $compare = false): array
+    /**
+     * Ожидаемая клетка: пометка и цвет (текст добавляет rows()).
+     *
+     * Правило то же, что в StatsCell: цвет считается от числа в клетке и гасится только пометкой.
+     * В режиме сравнения число в клетке — разность, а пометки там нет вовсе, поэтому цвет у такой
+     * клетки есть и считается он от разности: ноль — серый («работали одинаково»), минус — красный.
+     *
+     * @return array{'purple': bool, 'color': string}
+     */
+    private static function cell(bool $purple, float $points, float $limit): array
     {
         return [
             'purple' => $purple,
-            'color' => $purple || $compare ? '' : self::colour($points, $limit),
+            'color' => $purple ? '' : self::colour($points, $limit),
         ];
     }
 

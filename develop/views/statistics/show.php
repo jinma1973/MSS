@@ -19,6 +19,13 @@
  *
  * Столбца «корректировка» на экране нет: он снят до этапа корректировок (§8, решение 124).
  *
+ * Режим сравнения (решение 94) таблицу не меняет: числа в клетках приходят уже разностями
+ * («другой минус мой»), а строка смотрящего в них не приходит вовсе — считает это StatsController,
+ * а шаблон печатает готовое. Над таблицей за ним стоят слова v2 (`show_statistics.php`): пояснение
+ * и ссылка «Выйти из режима сравнения», а без него — ссылка «Включить режим сравнения», и только
+ * тому, кому режим открыт. Ветка «Нет данных» остаётся без них: у группы, которая не работала
+ * ни дня, сравнивать нечего — так и в v2, где ссылки стояли внутри ветки с днями.
+ *
  * Разметка воспроизводит v2 (classStatisticsTable.php, show_statistics.php):
  *   - <tr class="head"> в каждой подтаблице со стрелками навигации в первой;
  *   - разделитель <tr class="white"> между подтаблицами;
@@ -30,14 +37,18 @@
  * @var int $level
  * @var string $title
  * @var bool $empty
+ * @var bool $compare
+ * @var string $compareNote
+ * @var array{href: string, text: string}|null $compareEnter
+ * @var array{href: string, text: string}|null $compareExit
  * @var array{before: string, middle: string, prev: string, next: string, arrows: bool} $corner
  * @var list<array{columns: list<array{label: string, href: string}>, padding: int,
  *                 sumLabel: string}> $columns
  * @var int $separatorWidth
  * @var list<array{Фамилия: string, Имя: string, total: string, totalColor: string,
- *          totalWorking: int,
  *          blocks: list<array{cells: list<array{text: string, purple: bool, color: string}>,
- *                             blockTotal: string, blockColor: string}>}> $rows
+ *                             blockTotal: string, blockColor: string,
+ *                             blockPurple: bool}>}> $rows
  * @var array{padding: int, columns: list<string>,
  *            rows: list<array{Фамилия: string, Имя: string,
  *                             cells: list<array{text: string, color: string}>,
@@ -52,6 +63,12 @@
 <?php if ($empty): ?>
 <p class="no_data">Нет данных</p>
 <?php else: ?>
+<?php if ($compare): ?>
+<p><?= e($compareNote) ?></p>
+<p><a href="<?= e($compareExit['href']) ?>"><?= e($compareExit['text']) ?></a></p>
+<?php elseif ($compareEnter !== null): ?>
+<p><a href="<?= e($compareEnter['href']) ?>"><?= e($compareEnter['text']) ?></a></p>
+<?php endif; ?>
 <table class="musicians">
 <?php foreach ($columns as $ci => $block): ?>
 <?php if ($ci > 0): ?>
@@ -81,7 +98,7 @@
 <?php for ($p = 0; $p < (int) $block['padding']; $p++): ?>
 <td></td>
 <?php endfor; ?>
-<?php if (empty($b['cells']) && ($row['totalWorking'] ?? 1) === 0): ?>
+<?php if ($b['blockPurple']): ?>
 <td class="points_ill"><?= e($b['blockTotal']) ?></td>
 <?php else: ?>
 <td class="points" style="background-color: #<?= e($b['blockColor']) ?>"><?= e($b['blockTotal']) ?></td>

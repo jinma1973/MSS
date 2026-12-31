@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace App\Http\Controller;
 
+use App\Domain\Auth\User;
 use App\Domain\Day\CalendarNames;
 use App\Domain\Day\DayState;
 use App\Domain\Statistics\StatsBlocks;
@@ -32,7 +33,9 @@ use InvalidArgumentException;
  *     как и у остальных экранов;
  *   - строки — все музыканты группы с «Учёт = 1», в том числе те, кто в показанных периодах
  *     не работал вовсе: их клетки помечены фиолетовым (StatsCell). В v2 такие строки исчезали
- *     из таблицы, и на вопрос «почему его нет» таблица не отвечала (§7, расхождение с v2);
+ *     из таблицы, и на вопрос «почему его нет» таблица не отвечала (§7, расхождение с v2).
+ *     Одно исключение — режим сравнения: строки смотрящего там нет, потому что все числа
+ *     в таблице — разности с ним (о нём ниже);
  *   - столбцы — периоды, в которые работала группа (не отдельный музыкант): пустой столбец
  *     у одного человека — это фиолетовая клетка, а не пропуск столбца;
  *   - числа считает база, а не этот класс: баллы пересчитываются формулой точки
@@ -49,13 +52,19 @@ use InvalidArgumentException;
  *     его пока не у кого показать, а столбец, которого никто не заполнял, — только место
  *     в таблице. Матрица его по-прежнему считает, и когда корректировки дойдут (§8),
  *     столбец вернётся вместе с ними;
- *   - режима сравнения. В v2 он включался только для смотрящего своей же группы (`?compare`),
- *     а в v3 входа в систему ещё нет — сравнивать некого и не с кем (§7, §12); параметр
- *     из адреса не читается. По той же причине обычный режим не убирает из таблицы строку
- *     смотрящего: он её и не знает;
  *   - второго значения цветовой шкалы и второго числа столбцов: и то и другое — настройки
  *     (statistics.color_limit_days, statistics.color_limit_months_years, statistics.columns_per_table,
  *     §16). Экран суммы пока считает своим пределом 16 — это записанный остаток (§16).
+ *
+ * Режим сравнения собирается здесь же, и правила у него не свои, а v2 (`show_statistics.php`):
+ * признак `?compare` в адресе, открывается только смотрящему своей же группы и только когда
+ * у него в этой группе есть своя строка («Учёт = 1», решение 90): сравнивать себя можно только
+ * с теми, среди кого стоишь сам. В таблице тогда нет строки смотрящего, а в чужих клетках стоит
+ * разность «другой минус мой»; фиолетовых пометок нет вовсе — ноль там значит «работали
+ * одинаково» (StatsCell). Считает это показ, а не репозиторий: отбор зрителя — это про то, кто
+ * смотрит, а не про то, что лежит в базе (решение 34), поэтому StatsRepository о смотрящем не знает
+ * и знать не должен. Смотрящего знает точка входа: она кладёт его общим значением вида, а контроллер
+ * берёт его оттуда (`shared('user')`).
  */
 final class StatsController
 {
@@ -70,6 +79,14 @@ final class StatsController
         '2' => StatsRepository::LEVEL_MONTHS,
         '3' => StatsRepository::LEVEL_YEARS,
     ];
+
+    /**
+     * Слова v2 над таблицей в режиме сравнения (`show_statistics.php`): без них числа в клетках —
+     * просто числа, и то, что это разность с тобой, из таблицы не видно. Живут здесь, а не
+     * в шаблоне, по тому же правилу, что и заголовок: слова собирает экран, шаблон печатает готовое.
+     */
+    private const COMPARE_NOTE = 'В этом режиме отображается разность между баллами других'
+        . ' музыкантов группы и вашими баллами';
 
     public function __construct(
         private readonly Config $config,
@@ -89,6 +106,17 @@ final class StatsController
         // Значения адреса — только строки: массив (?level[]=1) это не уровень, поэтому он
         // читается как «значения нет», а не как ошибка в нём.
         $level = self::level(is_string($_GET['level'] ?? null) ? (string) $_GET['level'] : '');
+        // Смотрящий — общее значение вида; его кладёт точка входа, и так же берут его экран дня
+        // и настройки. Права уже спросил шлюз, а здесь он нужен для другого: чью строку убрать
+        // из таблицы и что вычесть из чужих баллов.
+        $user = $this->view->shared('user');
+        $viewer = $user instanceof User
+            ? ['Фамилия' => $user->surname(), 'Имя' => $user->name(), 'Группа' => $user->group()]
+            : null;
+        // Признак сравнения — по наличию параметра, как в v2 (`isset($_GET['compare'])`): `?compare`
+        // и `?compare=0` значат одно и то же — «включить». Открывать ли его этому человеку, решает
+        // не адрес, а смотрящий и его строка в группе (screenData).
+        $compare = isset($_GET['compare']);
 
         // Соединение со счётчиком запросов (§16): время каждого запроса уходит в подвал страницы.
         $pdo = Connection::create((array) $this->config->get('db', []), $this->sqlLog);
@@ -118,7 +146,9 @@ final class StatsController
             $settings->int('statistics.columns_per_table'),
             $settings->int('statistics.color_limit_days'),
             $settings->int('statistics.color_limit_months_years'),
-            $settings->int('display.precision')
+            $settings->int('display.precision'),
+            $viewer,
+            $compare
         ));
     }
 
@@ -148,6 +178,10 @@ final class StatsController
      *              from: string, to: string, correctionDays: int} $matrix
      * @param array{ПерваяДата: string|null, ПоследняяДата: string|null} $bounds
      * @param int $precision сколько знаков после запятой показывать у баллов (§16)
+     * @param array{Фамилия: string, Имя: string, Группа: string}|null $viewer смотрящий: своя фамилия
+     *        и имя (строку смотрящего надо убрать, а его баллы вычесть) и русское имя своей группы
+     *        (по нему решается, своя ли это группа) — без него режим сравнения не открывается
+     * @param bool $compareAsked просили ли режим сравнения в адресе (`?compare`)
      *
      * @return array<string, mixed>
      */
@@ -159,7 +193,9 @@ final class StatsController
         int $columnsPerTable,
         int $daysLimit,
         int $monthsYearsLimit,
-        int $precision
+        int $precision,
+        ?array $viewer = null,
+        bool $compareAsked = false
     ): array {
         $latin = (string) $group['Instrument'];
         $level = (int) $matrix['level'];
@@ -188,8 +224,19 @@ final class StatsController
             $width = max($width, count($block['columns']));
         }
 
-        // Числа строк считаются один раз: и подтаблицы блоков, и сводная берут готовое.
-        $rows = self::rows($matrix['rows'], $blocks, $limit, $precision);
+        // Режим сравнения: просили ли его и можно ли его открыть этому смотрящему (§7, решение 90).
+        // Открывается он только в своей группе и только когда у смотрящего в ней есть своя строка:
+        // режим — это «я среди них», а не «покажите мне чужую группу разностями».
+        $allowed = self::compareAllowed($group, $viewer, $matrix['rows']);
+        $compare = $compareAsked && $allowed;
+
+        // Числа строк считаются один раз: и подтаблицы блоков, и сводная берут готовое. В сравнении
+        // числа другие: из чужих баллов вычтены мои, а моей строки в таблице нет — разность с самой
+        // собой была бы нулём в каждой клетке (в v2 её вырезал запрос; здесь — показ, решение 34).
+        $shown = $viewer !== null && $compare
+            ? self::compared($matrix['rows'], $viewer)
+            : $matrix['rows'];
+        $rows = self::rows($shown, $blocks, $limit, $precision, $compare);
 
         // «Нет данных» — когда группа не работала ни в одном дне учётного периода вовсе: тогда
         // у неё и столбцов не бывает. Месяц, в котором группа не работала, — не «нет данных»:
@@ -202,16 +249,33 @@ final class StatsController
             'group' => $group,
             'address' => self::address($latin),
             'level' => $level,
-            'title' => self::title($group, $date, $level),
+            'title' => self::title($group, $date, $level, $compare),
             'empty' => $empty,
-            'corner' => self::corner($latin, $date, $level),
-            'columns' => self::columns($blocks, $latin, $level),
+            // Режим и его слова: в самом режиме над таблицей стоит пояснение и ссылка «выйти»,
+            // а вне его — ссылка «включить», и только тому, кому режим открыт. У v2 было так же;
+            // ссылки несут тот же день и уровень — включение режима не уводит с экрана.
+            'compare' => $compare,
+            'compareNote' => self::COMPARE_NOTE,
+            'compareEnter' => $allowed && !$compare
+                ? [
+                    'href' => self::levelHref($latin, $date, $level, true),
+                    'text' => 'Включить режим сравнения',
+                ]
+                : null,
+            'compareExit' => $compare
+                ? [
+                    'href' => self::levelHref($latin, $date, $level, false),
+                    'text' => 'Выйти из режима сравнения',
+                ]
+                : null,
+            'corner' => self::corner($latin, $date, $level, $compare),
+            'columns' => self::columns($blocks, $latin, $level, $compare),
             'separatorWidth' => $width + 3,
             'rows' => $rows,
             // Сводная — только когда подтаблиц больше одной (решение 124): у одного блока её
             // столбцы повторили бы его шапку, а «итого» уже стоит справа от него самого.
             'summary' => count($blocks) > 1 ? self::summary($rows, $blocks, $width) : null,
-            'higherLink' => self::higherLink($group, $date, $level),
+            'higherLink' => self::higherLink($group, $date, $level, $compare),
         ];
     }
 
@@ -229,11 +293,12 @@ final class StatsController
      *
      * @param list<array{columns: list<array{key: string, start: string, end: string, label: string}>,
      *                   range: string, padding: int}> $blocks
+     * @param bool $compare режим сравнения: адреса столбцов несут тот же признак, что и сам экран
      *
      * @return list<array{columns: list<array{label: string, href: string}>, padding: int,
      *                    sumLabel: string}>
      */
-    private static function columns(array $blocks, string $latin, int $level): array
+    private static function columns(array $blocks, string $latin, int $level, bool $compare = false): array
     {
         $sumLabel = count($blocks) > 1 ? 'частичный итог' : 'итого';
 
@@ -247,7 +312,7 @@ final class StatsController
                     'label' => (string) $period['label'],
                     // С дня ссылка ведёт на экран дня (там дата — сам день), с месяца и года —
                     // на статистику уровнем ниже (там дата — начало периода).
-                    'href' => self::periodHref($latin, $level, (string) $period['start']),
+                    'href' => self::periodHref($latin, $level, (string) $period['start'], $compare),
                 ];
             }
 
@@ -274,17 +339,19 @@ final class StatsController
      * @param list<array{columns: list<array{key: string, start: string, end: string, label: string}>,
      *                   range: string, padding: int}> $blocks
      * @param int $precision сколько знаков после запятой показывать у баллов (§16)
+     * @param bool $compare  режим сравнения: пометок нет, числа — уже разности (или их суммы)
      *
      * @return list<array{Фамилия: string, Имя: string, total: string, totalColor: string,
-     *                    totalWorking: int,
      *                    blocks: list<array{cells: list<array{text: string, purple: bool, color: string}>,
-     *                                       blockTotal: string, blockColor: string}>}>
+     *                                       blockTotal: string, blockColor: string,
+     *                                       blockPurple: bool}>}>
      */
     private static function rows(
         array $matrixRows,
         array $blocks,
         float $limit,
-        int $precision
+        int $precision,
+        bool $compare = false
     ): array
     {
         $rows = [];
@@ -292,6 +359,10 @@ final class StatsController
         foreach ($matrixRows as $row) {
             $total = 0.0;
             $outBlocks = [];
+
+            // Сумма рабочих строк музыканта за все периоды: нужна, чтобы понять,
+            // ставить ли фиолетовую пометку на итого в пустом блоке (месяц без работы).
+            $totalWorking = (int) array_sum($row['РабочихСтрок']);
 
             foreach ($blocks as $block) {
                 $cells = [];
@@ -303,7 +374,8 @@ final class StatsController
                     $cell = StatsCell::of(
                         $points,
                         (int) ($row['РабочихСтрок'][$key] ?? 0),
-                        $limit
+                        $limit,
+                        $compare
                     );
 
                     $total += $points;
@@ -319,24 +391,135 @@ final class StatsController
                     'cells' => $cells,
                     'blockTotal' => Format::points($blockTotal, $precision),
                     'blockColor' => PointsColor::of($blockTotal, $limit),
+                    // У блока без столбцов (месяц без работы) итог — единственная клетка строки,
+                    // и пометка ставится ему, а не клетке. В сравнении пометки нет: там и ноль —
+                    // число («работали одинаково»), а не «не работал» (StatsCell).
+                    'blockPurple' => $cells === [] && $totalWorking === 0 && !$compare,
                 ];
             }
-
-            // Сумма рабочих строк музыканта за все периоды: нужна, чтобы понять,
-            // ставить ли фиолетовую пометку на итого в пустом блоке (месяц без работы).
-            $totalWorking = (int) array_sum($row['РабочихСтрок']);
 
             $rows[] = [
                 'Фамилия' => (string) $row['Фамилия'],
                 'Имя' => (string) $row['Имя'],
                 'total' => Format::points($total, $precision),
                 'totalColor' => PointsColor::of($total, $limit),
-                'totalWorking' => $totalWorking,
                 'blocks' => $outBlocks,
             ];
         }
 
         return $rows;
+    }
+
+    /**
+     * Открыт ли режим сравнения этому смотрящему (§7, решение 90).
+     *
+     * Два условия, и оба — про него самого, а не про адрес: смотрит свою же группу (в чужой
+     * своей строки у него нет — сравнивать не с чем), и в этой группе у него есть своя строка.
+     * Репозиторий отдаёт только музыкантов с «Учёт = 1», так что совпадения фамилии и имени
+     * хватает: человек, которого в таблице нет, себя ни с кем не сравнивает.
+     *
+     * @param array{Инструмент: string, Instrument: string, Ирм: string, НормаОплаты: float|null} $group
+     * @param array{Фамилия: string, Имя: string, Группа: string}|null $viewer
+     * @param list<array{Фамилия: string, Имя: string, Баллы: array<string, float>,
+     *                  РабочихСтрок: array<string, int>, Корректировка: float}> $matrixRows
+     */
+    private static function compareAllowed(array $group, ?array $viewer, array $matrixRows): bool
+    {
+        if ($viewer === null || $viewer['Группа'] !== (string) $group['Инструмент']) {
+            return false;
+        }
+
+        return self::ownRow($matrixRows, $viewer) !== null;
+    }
+
+    /**
+     * Матрица в том виде, в каком её показывает режим сравнения: без строки смотрящего, а числа
+     * в чужих клетках — разность «другой минус мой», как в v2 (`Period::compare_points()`).
+     *
+     * Разность считается по всем периодам, какие есть хотя бы у одного из двоих: столбец, в который
+     * работал только смотрящий, — это его баллы со знаком минус, и потерять его из-за того, что
+     * у другого такого ключа нет, нельзя. Нет ключа у обоих — нет и столбца.
+     *
+     * Строка смотрящего уходит из таблицы целиком: разность с самим собой — ноль в каждой клетке,
+     * а своего места в таком сравнении не ищут (в v2 её вырезал запрос).
+     *
+     * @param list<array{Фамилия: string, Имя: string, Баллы: array<string, float>,
+     *                  РабочихСтрок: array<string, int>, Корректировка: float}> $matrixRows
+     * @param array{Фамилия: string, Имя: string, Группа: string} $viewer
+     *
+     * @return list<array{Фамилия: string, Имя: string, Баллы: array<string, float>,
+     *                   РабочихСтрок: array<string, int>, Корректировка: float}>
+     */
+    private static function compared(array $matrixRows, array $viewer): array
+    {
+        $mine = self::ownRow($matrixRows, $viewer);
+
+        if ($mine === null) {
+            return $matrixRows;
+        }
+
+        $out = [];
+
+        foreach ($matrixRows as $row) {
+            if (self::isViewer($row, $viewer)) {
+                continue;
+            }
+
+            $points = [];
+            $keys = array_unique(array_merge(array_keys($row['Баллы']), array_keys($mine['Баллы'])));
+
+            foreach ($keys as $key) {
+                $points[(string) $key] = (float) ($row['Баллы'][$key] ?? 0.0)
+                    - (float) ($mine['Баллы'][$key] ?? 0.0);
+            }
+
+            $out[] = [
+                'Фамилия' => (string) $row['Фамилия'],
+                'Имя' => (string) $row['Имя'],
+                'Баллы' => $points,
+                'РабочихСтрок' => $row['РабочихСтрок'],
+                'Корректировка' => (float) $row['Корректировка'],
+            ];
+        }
+
+        return $out;
+    }
+
+    /**
+     * Своя строка смотрящего в матрице — или null, если её там нет.
+     *
+     * @param list<array{Фамилия: string, Имя: string, Баллы: array<string, float>,
+     *                  РабочихСтрок: array<string, int>, Корректировка: float}> $matrixRows
+     * @param array{Фамилия: string, Имя: string} $viewer
+     *
+     * @return array{Фамилия: string, Имя: string, Баллы: array<string, float>,
+     *               РабочихСтрок: array<string, int>, Корректировка: float}|null
+     */
+    private static function ownRow(array $matrixRows, array $viewer): ?array
+    {
+        foreach ($matrixRows as $row) {
+            if (self::isViewer($row, $viewer)) {
+                return $row;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Та ли это строка: сравниваются фамилия и имя, как их отдала база.
+     *
+     * По ним же ищет и v2 (`Музыканты` ищутся по фамилии и имени, а не по номеру строки), а пробелы
+     * по краям не в счёт: в базе они могут быть, а в подписи смотрящего — уже нет. Регистр не важен
+     * по той же причине, по какой он не важен в базе (`utf8_general_ci`).
+     *
+     * @param array{Фамилия: string, Имя: string} $row
+     * @param array{Фамилия: string, Имя: string} $viewer
+     */
+    private static function isViewer(array $row, array $viewer): bool
+    {
+        return mb_strtolower(trim((string) $row['Фамилия'])) === mb_strtolower(trim($viewer['Фамилия']))
+            && mb_strtolower(trim((string) $row['Имя'])) === mb_strtolower(trim($viewer['Имя']));
     }
 
     /**
@@ -399,11 +582,16 @@ final class StatsController
     /**
      * Заголовок экрана словами v2 (`show_statistics.php`): группа — в «Ирм», период — по уровню.
      *
+     * В режиме сравнения к заголовку приписано « (Режим сравнения)» — тоже слова v2
+     * (`$mode_str`): признак живёт в адресе, а не в оформлении, и потерять его из виду нельзя.
+     *
      * @param array{Ирм: string} $group
+     * @param bool $compare режим сравнения
      */
-    private static function title(array $group, string $date, int $level): string
+    private static function title(array $group, string $date, int $level, bool $compare = false): string
     {
-        return 'Статистика работы группы ' . $group['Ирм'] . ' за ' . self::periodName($date, $level);
+        return 'Статистика работы группы ' . $group['Ирм'] . ' за ' . self::periodName($date, $level)
+            . ($compare ? ' (Режим сравнения)' : '');
     }
 
     /**
@@ -436,10 +624,12 @@ final class StatsController
      * Стрелка за границей учёта — всё равно ссылка: в v2 она там переставала быть ссылкой, и понять
      * по ней, где граница, было нельзя, а пустой период честно открывается пустой таблицей (§7).
      *
+     * @param bool $compare режим сравнения: стрелки несут тот же признак, что и сам экран
+     *
      * @return array{before: string, middle: string, prev: string, next: string, arrows: bool}
      *               prev и next — готовые адреса: адрес собирает экран, а не шаблон
      */
-    private static function corner(string $latin, string $date, int $level): array
+    private static function corner(string $latin, string $date, int $level, bool $compare = false): array
     {
         $day = new DateTimeImmutable($date);
         $first = new DateTimeImmutable($day->format('Y-m-01'));
@@ -457,8 +647,8 @@ final class StatsController
         return [
             'before' => $before,
             'middle' => $middle,
-            'prev' => self::levelHref($latin, (string) $first->modify('-' . $step)->format('Y-m-d'), $level),
-            'next' => self::levelHref($latin, (string) $first->modify('+' . $step)->format('Y-m-d'), $level),
+            'prev' => self::levelHref($latin, (string) $first->modify('-' . $step)->format('Y-m-d'), $level, $compare),
+            'next' => self::levelHref($latin, (string) $first->modify('+' . $step)->format('Y-m-d'), $level, $compare),
             // На уровне годов стрелка ведёт в тот же учётный период: двигать нечего, и стрелок нет.
             'arrows' => $level !== StatsRepository::LEVEL_YEARS,
         ];
@@ -472,9 +662,11 @@ final class StatsController
      * (`if($level != Period::LEVEL_YEARS)`).
      *
      * @param array{Instrument: string} $group
+     * @param bool $compare режим сравнения: ссылка наверх его сохраняет — уровень меняется, а
+     *                       режим нет
      * @return array{href: string, text: string}|null
      */
-    private static function higherLink(array $group, string $date, int $level): ?array
+    private static function higherLink(array $group, string $date, int $level, bool $compare = false): ?array
     {
         if ($level >= StatsRepository::LEVEL_YEARS) {
             return null;
@@ -483,7 +675,7 @@ final class StatsController
         $latin = (string) $group['Instrument'];
 
         return [
-            'href' => self::levelHref($latin, $date, $level + 1),
+            'href' => self::levelHref($latin, $date, $level + 1, $compare),
             'text' => 'Показать статистику за ' . self::periodName($date, $level + 1),
         ];
     }
@@ -525,25 +717,35 @@ final class StatsController
     }
 
     /**
-     * Адрес статистики на заданный день и уровень показа.
+     * Адрес статистики на заданный день и уровень показа — и, если режим включён, с его признаком.
      *
-     * Из него состоят и стрелки угла, и ссылка на уровень выше: дата в адресе — это день, который
-     * приходится на показываемый период (у стрелок — начало периода), а месяц и год по этой дате
-     * считает уже экран.
+     * Из него состоят и стрелки угла, и ссылка на уровень выше, и вход в режим сравнения с выходом
+     * из него: дата в адресе — это день, который приходится на показываемый период (у стрелок —
+     * начало периода), а месяц и год по этой дате считает уже экран.
+     *
+     * Признак сравнения едет по всем ссылкам экрана, потому что живёт он в адресе, а не в сессии:
+     * в v2 признак был ровно таким же (`$url_postfix = "&amp;compare"` у всех адресов экрана),
+     * и, уйдя с экрана на экран дня и вернувшись, режим теряется — это его обычное поведение,
+     * показывать его сохранённым негде (решение 94).
      */
-    private static function levelHref(string $latin, string $date, int $level): string
+    private static function levelHref(string $latin, string $date, int $level, bool $compare = false): string
     {
-        return self::address($latin) . '/' . $date . '?level=' . $level;
+        return self::address($latin) . '/' . $date . '?level=' . $level . ($compare ? '&compare' : '');
     }
 
-    /** Ссылка на период: день открывается экраном дня, месяц и год — статистикой по нему. */
-    private static function periodHref(string $latin, int $level, string $start): string
+    /**
+     * Ссылка на период: день открывается экраном дня, месяц и год — статистикой по нему.
+     *
+     * Ссылка на экран дня признак сравнения не несёт: тот экран про день, а не про сравнение
+     * музыкантов между собой, и открывать его в чужом режиме незачем (в v2 — так же).
+     */
+    private static function periodHref(string $latin, int $level, string $start, bool $compare = false): string
     {
         if ($level === StatsRepository::LEVEL_DAYS) {
             return url('/day/' . rawurlencode($latin) . '/' . $start);
         }
 
-        return self::address($latin) . '/' . $start . '?level=' . ($level - 1);
+        return self::address($latin) . '/' . $start . '?level=' . ($level - 1) . ($compare ? '&compare' : '');
     }
 
     /**
