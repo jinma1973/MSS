@@ -2,12 +2,19 @@
 /**
  * Форма входа — словами v2 (login.php).
  *
+ * Разметка несёт и анимацию экрана: слой клеток `color_table`, полосу со словами `password_div`
+ * и имена формы и кнопки — те же имена, что в v2. Имена сверяются со скриптом случаями
+ * (`AuthChecks`): разметка и скрипт расходятся молча (журнал 109), а разошедшееся имя видно
+ * было бы только глазами и только на этом экране — скрипт нашёл бы пустоту и просто не пошёл.
+ *
  * @var string|null $problem «базы нет»: формы нет вовсе, показывать её нечем
  * @var string|null $notice  слово над формой: база закрыта на техобслуживание
  * @var string|null $error   неудача входа (неверный пароль, устаревшая форма)
  * @var string $csrf         отметка от подделки
  */
 ?>
+<div id="color_table"></div>
+<div id="password_div">
 <h1>Вход</h1>
 <?php if ($problem !== null): ?>
 <p class="error"><?= e($problem) ?></p>
@@ -24,10 +31,14 @@
     <li>Не отключён ли приём cookies в браузере.</li>
 </ul>
 <?php endif; ?>
-<form method="post" action="<?= e(url('/login')) ?>">
+<form id="login_form" method="post" action="<?= e(url('/login')) ?>">
     <input type="hidden" name="_csrf" value="<?= e($csrf) ?>">
     <p><label>Пароль: <input id="pwd" type="password" name="password" maxlength="6" size="6"
         autocomplete="current-password" autofocus></label></p>
-    <p><button type="submit">Вход</button></p>
+    <p><button type="submit" id="submit_button">Вход</button></p>
 </form>
 <?php endif; ?>
+</div>
+<?php // Анимация входа: только ASCII и только имена из этой разметки (assets/login.js). Файл идёт ?>
+<?php // последним: ему нужны все четыре имени выше, а без базы он молча выходит — формы нет ?>
+<script src="<?= e(asset('login.js')) ?>" defer></script>

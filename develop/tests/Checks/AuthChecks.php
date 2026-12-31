@@ -109,6 +109,12 @@ final class AuthChecks
             $runner->fail('Форма входа', 'разметка не собрана: ' . $e->getMessage());
         }
 
+        try {
+            self::animation($runner);
+        } catch (Throwable $e) {
+            $runner->fail('Анимация экрана входа', 'скрипт и разметка не сверены: ' . $e->getMessage());
+        }
+
         if ($pdo === null) {
             self::skipAll($runner, 'нет соединения с базой');
 
@@ -580,7 +586,12 @@ final class AuthChecks
         // Обычная форма: заголовок и кнопка словами v2, поле на шесть знаков, отметка от подделки.
         $html = self::formHtml($view, []);
         $runner->assertTrue(str_contains($html, '<h1>Вход</h1>'), 'заголовок — «Вход», как в v2');
-        $runner->assertTrue(str_contains($html, '<button type="submit">Вход</button>'), 'кнопка — «Вход»');
+        // Кнопка носит имя (`id: submit_button`) не для красоты: по нему её находит скрипт анимации
+        // и выключает на время отправки формы (assets/login.js, решение 139).
+        $runner->assertTrue(
+            str_contains($html, '<button type="submit" id="submit_button">Вход</button>'),
+            'кнопка — «Вход», и имя у неё то, которое ищет скрипт'
+        );
         $runner->assertTrue(str_contains($html, 'name="_csrf" value="отметка-проверки"'), 'отметка от подделки уходит скрытым полем');
         $runner->assertTrue(str_contains($html, 'maxlength="6"'), 'поле пароля — на шесть знаков, как выдаёт выдача');
         $runner->assertTrue(str_contains($html, 'action="' . url('/login') . '"'), 'форма отправляется на /login');
@@ -623,6 +634,95 @@ final class AuthChecks
             'error' => null,
             'csrf' => 'отметка-проверки',
         ], $data));
+    }
+
+    /**
+     * Анимация экрана входа: скрипт `assets/login.js`, разметка, у которой он спрашивает имена,
+     * и оформление, которое ставит слой и полосу (решение 139).
+     *
+     * Анимация живёт в трёх файлах сразу: шаблон печатает имена, скрипт их спрашивает, оформление
+     * ставит по ним слой с полосой. Расходятся они молча — имя, разошедшееся на одну букву, не
+     * видно ни на одном экране, анимация просто не идёт, а прогон остаётся зелёным (урок 404,
+     * журнал 109). Поэтому случай читает все три файла текстом и сверяет имена, числа и цвета —
+     * те самые, что названы в v2 (`login.php`): 14 клеток в строке, 21 строка, клетка раз в 50 мс,
+     * полоса спрятана на две секунды, одна клетка из десяти — цвет правила `.ill`.
+     */
+    private static function animation(CheckRunner $runner): void
+    {
+        $runner->group('Вход: анимация экрана входа');
+
+        $root = dirname(__DIR__, 2);
+        $script = (string) file_get_contents($root . '/assets/login.js');
+        $css = (string) file_get_contents($root . '/assets/main.css');
+        $html = self::formHtml(new View($root . '/views', 'layout.php', []), []);
+
+        // Файл зовёт сама разметка: без этой строки скрипт лежал бы на сервере мёртвым грузом,
+        // и заметить это было бы негде — экран входа выглядел бы просто спокойным.
+        $runner->assertTrue(str_contains($html, 'login.js'), 'разметка зовёт скрипт анимации');
+
+        // `.js` отдаётся без указания кодировки, и телефон угадывает windows-1251 (architecture/01):
+        // русская буква в имени или даже в комментарии приехала бы мусором.
+        $runner->assertSame(0, preg_match('/[^\x00-\x7F]/', $script), 'в скрипте нет ни одного не-ASCII знака');
+
+        // Имена: каждое, которое скрипт спрашивает у страницы, обязано быть в разметке — и все
+        // четыре обязаны быть, чтобы скрипт не нашёл половину экрана.
+        $found = [];
+        preg_match_all("/getElementById\\('([^']+)'\\)/", $script, $found);
+        /** @var list<string> $names */
+        $names = array_values(array_unique($found[1]));
+        sort($names);
+        $runner->assertSame(
+            ['color_table', 'login_form', 'password_div', 'submit_button'],
+            $names,
+            'скрипт спрашивает у страницы четыре имени — те же, что в v2'
+        );
+
+        foreach ($names as $name) {
+            $runner->assertTrue(str_contains($html, 'id="' . $name . '"'), 'в разметке есть «' . $name . '»');
+        }
+
+        // Числа v2 названы здесь заново, своим счётом: случаю незачем верить, что в скрипте стоит
+        // то самое число, — он его и проверяет. 50 мс и две секунды — это то, что видит глаз:
+        // полторы тысячи клеток (14 на 21) заливаются цветом за считаные секунды.
+        $runner->assertSame(1, preg_match('/var WIDTH = 14;/', $script), 'в строке 14 клеток, как в v2');
+        $runner->assertSame(1, preg_match('/var HEIGHT = 21;/', $script), 'строк 21, как в v2');
+        $runner->assertSame(1, preg_match('/var STEP_MS = 50;/', $script), 'клетка красится раз в 50 мс, как в v2');
+        $runner->assertSame(
+            1,
+            preg_match('/var HIDE_MS = 2000;/', $script),
+            'полоса со словами спрятана на две секунды, как в v2'
+        );
+
+        // Клетка «не работал» носит одну краску в двух местах — в скрипте и в правиле `.ill`
+        // оформления, — и разойтись они могут молча: глазами эти клетки стоят на разных экранах,
+        // и сравнивать их некому. Цвет берётся из обоих файлов и сверяется по буквам.
+        $ill = [];
+        $rule = [];
+        $runner->assertSame(
+            1,
+            preg_match("/var ILL_COLOR = '([0-9a-f]{6})';/", $script, $ill),
+            'цвет клетки «не работал» назван в скрипте'
+        );
+        $runner->assertSame(
+            1,
+            preg_match('/\.ill[^{]*\{[^}]*#([0-9A-Fa-f]{6})/', $css, $rule),
+            'тот же цвет назван правилом .ill'
+        );
+        $runner->assertSame(
+            strtolower((string) ($ill[1] ?? '')),
+            strtolower((string) ($rule[1] ?? '')),
+            'это один и тот же цвет'
+        );
+
+        // Слой и полоса. Имена в оформлении те же, что спрашивает скрипт, и слой прибит к окну:
+        // таблицу ставит сам скрипт, по-в2шному (`position: absolute`), и на прокручиваемой
+        // странице без `fixed` клетки уехали бы вверх вместе с ней.
+        $runner->assertSame(1, preg_match('/#color_table\s*\{[^}]*position:\s*fixed/', $css), 'слой клеток прибит к окну');
+        $runner->assertSame(1, preg_match('/#password_div\s*\{/', $css), 'у полосы со словами есть своё правило');
+        $runner->assertTrue(
+            str_contains($script, "'position: absolute; width: 100%; height: 100%'"),
+            'таблицу внутри слоя ставит скрипт, как в v2'
+        );
     }
 
     // ── Строка музыканта в копии ─────────────────────────────────────────────────────────────
