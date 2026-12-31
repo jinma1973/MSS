@@ -7,6 +7,11 @@
  * (`AuthChecks`): разметка и скрипт расходятся молча (журнал 109), а разошедшееся имя видно
  * было бы только глазами и только на этом экране — скрипт нашёл бы пустоту и просто не пошёл.
  *
+ * Вид полосы — вид v2 (решение 140): прямоугольник, в нём одной строкой слова «Пароль:», поле
+ * и кнопка. Заголовка «Вход» на экране нет: в v2 его не было, и слова о неудаче стоят над
+ * прямоугольником, как v2 ставила слово о базе. Прямоугольник — сама форма, её и красит
+ * `assets/main.css` числами v2.
+ *
  * @var string|null $problem «базы нет»: формы нет вовсе, показывать её нечем
  * @var string|null $notice  слово над формой: база закрыта на техобслуживание
  * @var string|null $error   неудача входа (неверный пароль, устаревшая форма)
@@ -15,7 +20,6 @@
 ?>
 <div id="color_table"></div>
 <div id="password_div">
-<h1>Вход</h1>
 <?php if ($problem !== null): ?>
 <p class="error"><?= e($problem) ?></p>
 <?php else: ?>
@@ -33,9 +37,7 @@
 <?php endif; ?>
 <form id="login_form" method="post" action="<?= e(url('/login')) ?>">
     <input type="hidden" name="_csrf" value="<?= e($csrf) ?>">
-    <p><label>Пароль: <input id="pwd" type="password" name="password" maxlength="6" size="6"
-        autocomplete="current-password" autofocus></label></p>
-    <p><button type="submit" id="submit_button">Вход</button></p>
+    Пароль: <input id="pwd" type="password" name="password" maxlength="6" size="6" autocomplete="current-password" autofocus><button type="submit" id="submit_button">Вход</button>
 </form>
 <?php endif; ?>
 </div>

@@ -583,14 +583,22 @@ final class AuthChecks
 
         $view = new View(dirname(__DIR__, 2) . '/views', 'layout.php', []);
 
-        // Обычная форма: заголовок и кнопка словами v2, поле на шесть знаков, отметка от подделки.
+        // Обычная форма: строка v2 целиком — слова «Пароль:», поле и кнопка вплотную, без абзацев,
+        // подписи и заголовка (решение 140), поле на шесть знаков, отметка от подделки.
         $html = self::formHtml($view, []);
-        $runner->assertTrue(str_contains($html, '<h1>Вход</h1>'), 'заголовок — «Вход», как в v2');
+        $runner->assertSame(0, preg_match('/<h1\b/', $html), 'заголовка «Вход» на экране нет, как в v2');
         // Кнопка носит имя (`id: submit_button`) не для красоты: по нему её находит скрипт анимации
         // и выключает на время отправки формы (assets/login.js, решение 139).
         $runner->assertTrue(
             str_contains($html, '<button type="submit" id="submit_button">Вход</button>'),
             'кнопка — «Вход», и имя у неё то, которое ищет скрипт'
+        );
+        // Строка одна и в разметке: поле и кнопка стоят вплотную, как в v2. Абзац или подпись между
+        // ними развели бы их по строкам — а это уже не прямоугольник v2, а столбик.
+        $runner->assertSame(
+            1,
+            preg_match('/Пароль: <input id="pwd"[^>]*><button type="submit"/', $html),
+            'слова, поле и кнопка стоят одной строкой, как в v2'
         );
         $runner->assertTrue(str_contains($html, 'name="_csrf" value="отметка-проверки"'), 'отметка от подделки уходит скрытым полем');
         $runner->assertTrue(str_contains($html, 'maxlength="6"'), 'поле пароля — на шесть знаков, как выдаёт выдача');
@@ -719,6 +727,13 @@ final class AuthChecks
         // странице без `fixed` клетки уехали бы вверх вместе с ней.
         $runner->assertSame(1, preg_match('/#color_table\s*\{[^}]*position:\s*fixed/', $css), 'слой клеток прибит к окну');
         $runner->assertSame(1, preg_match('/#password_div\s*\{/', $css), 'у полосы со словами есть своё правило');
+        // Прямоугольник входа — сама форма, числами v2 (решение 140): в v2 он и был формой, а полоса
+        // вокруг него была прозрачной. Перенос фона на полосу вернул бы широкую полосу вместо строки.
+        $runner->assertSame(
+            1,
+            preg_match('/#login_form\s*\{[^}]*background-color:\s*#F0F0F0/', $css),
+            'прямоугольник входа — форма, как в v2'
+        );
         $runner->assertTrue(
             str_contains($script, "'position: absolute; width: 100%; height: 100%'"),
             'таблицу внутри слоя ставит скрипт, как в v2'
