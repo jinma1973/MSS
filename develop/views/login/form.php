@@ -9,6 +9,8 @@
  *
  * Вид полосы — вид v2 (решение 140): прямоугольник, в нём одной строкой слова «Пароль:», поле
  * и кнопка. Заголовка «Вход» на экране нет: в v2 его не было, и слова о неудаче стоят над
+ * прямоугольником. Одно расхождение с v2 названо заказчиком (решение 141): между полем и кнопкой
+ * стоит пробел, хотя в v2 они стояли вплотную. Причина не названа, и здесь она не выдумана.
  * прямоугольником, как v2 ставила слово о базе. Прямоугольник — сама форма, её и красит
  * `assets/main.css` числами v2.
  *
@@ -37,7 +39,7 @@
 <?php endif; ?>
 <form id="login_form" method="post" action="<?= e(url('/login')) ?>">
     <input type="hidden" name="_csrf" value="<?= e($csrf) ?>">
-    Пароль: <input id="pwd" type="password" name="password" maxlength="6" size="6" autocomplete="current-password" autofocus><button type="submit" id="submit_button">Вход</button>
+    Пароль: <input id="pwd" type="password" name="password" maxlength="6" size="6" autocomplete="current-password" autofocus> <button type="submit" id="submit_button">Вход</button>
 </form>
 <?php endif; ?>
 </div>
