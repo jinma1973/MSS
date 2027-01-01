@@ -38,7 +38,7 @@
     - Файлы `.htaccess`, которые заведём
 11. **[Патч старого кода под PHP 8.x (применён до переключения)](architecture/11-patch-php8.md)**
 12. **[Тестирование](architecture/12-testirovanie.md)**
-13. **[Расхождения с v2 (список для приёмки)](architecture/13-rashozhdeniya-s-v2.md)**
+13. **[Расхождения с v2 (летопись)](architecture/13-rashozhdeniya-s-v2.md)**
 14. **[Этапы](architecture/14-etapy.md)**
 15. **[Открытые вопросы](architecture/15-otkrytye-voprosy.md)**
 16. **[Настройки: ни одно правило-число не зашито в код](architecture/16-nastrojki.md)**
