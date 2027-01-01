@@ -132,7 +132,7 @@ sh /orchestra.host.ru/develop/tests/progon.sh
   подстановки, `PointsColor` — цвет по числу баллов, `PointsDiagram` — геометрия картинки (всё в
   `src/Domain/Sum/`), `DateText` — «это дата?» одним правилом для периода и для дня,
   `Format::hours` — часы числом; маршрут `GET /sum/{group}?from&to&details&view=table` включён в
-  `index.php` (§17);
+  `index.php` (§17); **Уточнено 01.01.2027 (решение 142):** таблица «дни и часы» стоит в рамке прокрутки (`div.table_scroll`) — той же, что таблица дня (решение 111) и список группы (решение 134): на телефоне вбок прокручивается она одна, а заголовок с периодом, предупреждение, форма и ссылка остаются по ширине экрана; таблицы баллов рамка не касается.
 - экран статистики собран 03.12.2026: `StatsController` (`src/Http/Controller/StatsController.php`),
   шаблон `views/statistics/show.php`, `StatsBlocks` (нарезка столбцов) и `StatsCell` (цвет клетки,
   пометка «не работал») в `src/Domain/Statistics/`, `Settings` — пять работающих настроек; маршрут

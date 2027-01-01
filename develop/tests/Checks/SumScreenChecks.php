@@ -529,6 +529,12 @@ final class SumScreenChecks
         );
         $runner->assertSame(4, substr_count($table, '<tr'), 'баллы: строк столько, сколько нужно — шапка и три музыканта');
         $runner->assertTrue(!str_contains($table, '<svg'), 'баллы: картинки на таблице нет');
+        // Рамка прокрутки нужна не всякой таблице: у баллов три столбца, и на телефон они влезают целиком
+        // (решение 142). Сторожится это затем, чтобы рамка не расползлась на все виды сразу.
+        $runner->assertTrue(
+            !str_contains($table, 'table_scroll'),
+            'баллы: рамки прокрутки нет — три столбца влезают на телефон целиком'
+        );
         $runner->assertTrue(!str_contains($table, '<table class="musicians"> <thead> <tr> <td>Фамилия</td> <td>Имя</td> <td>Рабочие'), 'баллы: семи столбцов «дней и часов» нет');
         $runner->assertSame(1, substr_count($table, '<form '), 'баллы: форма выбора периода одна');
         $runner->assertTrue(str_contains($table, '<form method="get" action="/sum/test_group">'), 'баллы: форма ведёт на тот же экран');
@@ -569,6 +575,25 @@ final class SumScreenChecks
             'дни и часы: итог «Вся группа» — два столбца названия и тире вместо часов'
         );
         $runner->assertSame(4, substr_count($details, '<tr'), 'дни и часы: шапка, два музыканта и итог');
+
+        // Таблица «дни и часы» стоит в рамке прокрутки — той же, что таблица дня (решение 111) и список
+        // группы (решение 134): семь столбцов на телефон не влезают, а v3 берёт ширину от экрана. Вбок
+        // прокручивается она одна, а страница с заголовком, предупреждением, формой и ссылкой остаётся
+        // по ширине экрана. Рамка обнимает таблицу целиком — от шапки до строки «Вся группа», и шапка
+        // уезжает вместе с ней.
+        $runner->assertTrue(
+            str_contains($details, '<div class="table_scroll"> <table class="musicians">'),
+            'дни и часы: таблица — в рамке прокрутки, как таблица дня'
+        );
+        $runner->assertSame(1, substr_count($details, 'table_scroll'), 'дни и часы: рамка одна — второй вокруг той же таблицы не надо');
+
+        // Вторая половина этой рамки живёт оформлением: разметка даёт рамку, а прокрутку вбок — правило
+        // `.table_scroll`. Имя класса произносится в двух файлах, и расхождение между ними молчит
+        // (урок 404, журнал 109), поэтому правило читается здесь текстом — тем же, что у таблицы дня.
+        $runner->assertTrue(
+            str_contains(self::source('assets/main.css'), '.table_scroll {clear: both; overflow-x: auto}'),
+            'дни и часы: прокрутка вбок — то же правило .table_scroll, что у таблицы дня (решение 111)'
+        );
         $runner->assertTrue(str_contains($details, '<input name="details" type="hidden" value="">'), 'дни и часы: режим переживает смену периода — скрытое поле');
         $runner->assertTrue(!str_contains($details, 'name="view"'), 'дни и часы: вида в форме нет — это не таблица');
         $runner->assertTrue(
